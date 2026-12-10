@@ -1,0 +1,52 @@
+name: AI credit system CI
+on:
+  pull_request:
+    paths: ['supabase/**', 'expo/lib/**', 'expo/app/**', 'expo/package.json', '.github/workflows/ai-credit-ci.yml']
+  push:
+    branches: [main]
+    paths: ['supabase/**']
+permissions:
+  contents: read
+concurrency: { group: ai-credit-ci-${{ github.ref }}, cancel-in-progress: true }
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: t }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults: { run: { working-directory: supabase } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci
+      - name: All backend tests (fresh database per suite)
+        env: { ADMIN_URL: 'postgres://postgres:postgres@127.0.0.1:5432/postgres' }
+        run: bash tests/run-all.sh
+      - run: npx tsc --noEmit -p .
+      - run: npm audit --audit-level=high
+
+  app:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: expo } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --legacy-peer-deps --ignore-scripts
+      - run: npx tsc --noEmit
+      - run: npm run test:regression
+      - run: npx expo lint
+
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
