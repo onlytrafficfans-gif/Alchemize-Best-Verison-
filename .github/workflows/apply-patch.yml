@@ -1,0 +1,17 @@
+name: apply-ai-credit-patch
+on:
+  push:
+    branches: ['feature/alchemize-ai-credit-system']
+    paths: ['ai-credit-system.patch']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git apply --index ai-credit-system.patch
+          git rm -q --cached ai-credit-system.patch && rm ai-credit-system.patch
+          git -c user.name="Polar (AI credit system)" -c user.email="noreply@users.noreply.github.com" commit -qm "feat: production AI credit, subscription and OpenAI integration"
+          git push
