@@ -7,6 +7,7 @@ import { Sparkles, Zap, ChevronLeft } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { z } from 'zod';
 import { generateObject } from '@/lib/ai';
+import { handleAiError } from '@/lib/ai-errors';
 import { workoutTemplatesDb, workoutSessionsDb, normalizedMetricsDb } from '@/lib/db/fitness';
 import { userNutritionProfileDb } from '@/lib/db/food';
 import { estimateCalories, estimateCaloriesMet } from '@/lib/fitness';
@@ -168,6 +169,7 @@ Provide an estimated calorie burn based on this information. Consider typical me
           },
         ],
         schema: CalorieEstimateSchema,
+        feature: 'workout_estimate',
       });
       return result;
     },
@@ -191,7 +193,7 @@ Provide an estimated calorie burn based on this information. Consider typical me
         setAiConfidence('low');
         setAiExplanation('Standard estimate from duration, intensity and body weight — not personalized by AI.');
         setAiFallback(true);
-        setAiNotice('AI estimates are unavailable right now. Showing a standard estimate you can edit.');
+        setAiNotice(handleAiError(error, router) ?? 'AI estimates are unavailable right now. Showing a standard estimate you can edit.');
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
         return;
       }

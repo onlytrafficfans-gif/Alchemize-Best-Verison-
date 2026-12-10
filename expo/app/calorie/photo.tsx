@@ -30,6 +30,7 @@ import {
 import { Image } from 'expo-image';
 import { z } from 'zod';
 import { generateObject } from '@/lib/ai';
+import { handleAiError } from '@/lib/ai-errors';
 import { foodLogsDb } from '@/lib/db/food';
 import { appointmentsDb } from '@/lib/db/appointments';
 import { sendFoodLogToAppleHealth } from '@/lib/healthkit';
@@ -137,6 +138,7 @@ export default function FoodPhotoScreen() {
           },
         ],
         schema: FoodPhotoSchema,
+        feature: 'food_photo',
       });
     },
     onSuccess: (data) => {
@@ -154,7 +156,7 @@ export default function FoodPhotoScreen() {
       console.error('[FoodPhoto] Analysis failed:', error);
       setFoods([]);
       setAnalysis(null);
-      setNotice('Could not recognize this photo right now. Try again, or add the meal manually.');
+      setNotice(handleAiError(error, router) ?? 'Could not recognize this photo right now. Try again, or add the meal manually.');
     },
   });
 

@@ -172,16 +172,17 @@ test('parseTime rejects invalid values', () => {
 });
 
 // ── Feature wiring ──────────────────────────────────────────────────────────
-test('AI workout estimator uses Rork AI Cloud and has a local fallback', () => {
+test('AI workout estimator uses the credit-metered backend and has a local fallback', () => {
   expectWiring('app/fitness/add.tsx', [
     'generateObject',
     'Get AI Calorie Estimate',
     'estimateCaloriesMet',
     'createMutation.isPending',
   ]);
-  expectWiring('lib/ai.ts', ['@rork-ai/toolkit-sdk', 'generateRorkObject']);
-  expectWiring('package.json', ['"@rork-ai/toolkit-sdk"']);
-  assert.doesNotMatch(read('lib/ai.ts'), /EXPO_PUBLIC_AI_API_URL|\/api\/ai\/object/);
+  expectWiring('lib/ai.ts', ['functions/v1/ai-scan', 'AiCreditError', 'idempotency_key']);
+  expectWiring('package.json', ['"@rork-ai/toolkit-sdk"']); // still required by metro.config.js
+  expectWiring('app/fitness/add.tsx', ["feature: 'workout_estimate'"]);
+  assert.doesNotMatch(read('lib/ai.ts'), /EXPO_PUBLIC_AI_API_URL|\/api\/ai\/object|OPENAI_API_KEY|sk-[A-Za-z0-9]{20}/);
   assert.doesNotMatch(read('.env.example'), /EXPO_PUBLIC_AI_API_URL/);
 });
 
@@ -206,7 +207,8 @@ test('food photo recognition sends the captured image through the AI adapter', (
     "sourceType: 'camera'",
     'sendFoodLogToAppleHealth',
   ]);
-  expectWiring('lib/ai.ts', ['generateRorkObject({ messages, schema })']);
+  expectWiring('app/calorie/photo.tsx', ["feature: 'food_photo'"]);
+  expectWiring('lib/ai.ts', ['functions/v1/ai-scan']);
 });
 
 test('barcode scanning still works and links to the photo mode', () => {
@@ -259,3 +261,13 @@ if (failures.length) {
 }
 
 console.log(`✓ Regression checks passed (${passed})`);
+
+// ── AI credits / subscriptions ──────────────────────────────────────────────
+test('AI credit system is wired: screens, IAP verification and no client-side balance writes', () => {
+  expectWiring('app/subscription.tsx', ['useWallet', 'Restore purchases', 'useStore']);
+  expectWiring('lib/iap.ts', ['iap-verify', 'appAccountToken', 'finishTransaction']);
+  expectWiring('app/_layout.tsx', ['name="subscription"', 'name="admin/index"']);
+  expectWiring('app/settings.tsx', ['AI Credits & Plans']);
+  expectWiring('app/calorie/add.tsx', ["feature: 'meal_text'"]);
+  assert.doesNotMatch(read('lib/credits.ts'), /\.(insert|update|upsert|delete)\(/, 'client must never write credit tables');
+});

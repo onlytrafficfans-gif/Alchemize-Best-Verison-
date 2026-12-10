@@ -44,7 +44,11 @@ import {
   Send,
   Users,
   ExternalLink,
+  Sparkles,
 } from 'lucide-react-native';
+import { useWallet } from '@/lib/credits';
+import { adminCall } from '@/lib/admin';
+import { useQuery } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { resetDatabase } from '@/lib/db/core';
@@ -97,6 +101,8 @@ const DEFAULT_FEATURES: { id: string; title: string }[] = [
 export default function SettingsScreen() {
   const router = useRouter();
   const { logout, user } = useAuth();
+  const wallet = useWallet(!!user);
+  const isAdmin = useQuery({ queryKey: ['admin-who'], queryFn: () => adminCall<{ admin: boolean }>('whoami'), enabled: !!user, retry: false, staleTime: 10 * 60_000 }).data?.admin === true;
   
   const defaultProfile = useMemo(() => getDefaultProfile(user), [user]);
   const [profile, setProfile] = useState<UserProfileData>(defaultProfile);
@@ -862,6 +868,34 @@ export default function SettingsScreen() {
                 </View>
               </View>
             </PressableScale>
+
+            <PressableScale style={styles.settingRow} onPress={() => router.push('/subscription' as any)}>
+              <View style={styles.settingRowLeft}>
+                <View style={styles.iconContainer}>
+                  <Sparkles color="#a78bfa" size={20} />
+                </View>
+                <View style={styles.settingTextContainer}>
+                  <Text style={styles.settingTitle}>AI Credits & Plans</Text>
+                  <Text style={styles.settingSubtitle}>{wallet.data ? `${wallet.data.available} scans left · ${wallet.data.plan_name}` : 'Manage your plan and credits'}</Text>
+                </View>
+              </View>
+              <ChevronRight color="#666" size={20} />
+            </PressableScale>
+
+            {isAdmin ? (
+              <PressableScale style={styles.settingRow} onPress={() => router.push('/admin' as any)}>
+                <View style={styles.settingRowLeft}>
+                  <View style={styles.iconContainer}>
+                    <Shield color="#a78bfa" size={20} />
+                  </View>
+                  <View style={styles.settingTextContainer}>
+                    <Text style={styles.settingTitle}>Admin</Text>
+                    <Text style={styles.settingSubtitle}>AI usage, credits and budgets</Text>
+                  </View>
+                </View>
+                <ChevronRight color="#666" size={20} />
+              </PressableScale>
+            ) : null}
           </>
         )}
       </View>

@@ -1,0 +1,32 @@
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { handleAdmin } from "../admin-api/handler.ts";
+import { pool, rpc, q, newUser, tokenFor, getUserId, post } from "./harness.ts";
+const d = { rpc, getUserId }; after(async () => { await pool.end(); });
+const call = async (u: string, body: any) => { const r = await handleAdmin(post("http://x/admin", body, tokenFor(u)), d); return { status: r.status, body: (await r.json()) as any }; };
+
+test("admin API: server-side role check, audited credit adjustments, settings, reports without health data", async () => {
+  const admin = await newUser(), user = await newUser(), rando = await newUser();
+  await q("insert into public.admin_users (user_id) values ($1)", [admin]);
+  assert.deepEqual((await call(rando, { action: "whoami" })).body, { admin: false });
+  assert.deepEqual((await call(admin, { action: "whoami" })).body, { admin: true });
+  assert.equal((await call(rando, { action: "overview" })).status, 403);
+  assert.equal((await call(rando, { action: "adjust_credits", user_id: user, amount: 1000, reason: "free money" })).status, 403);
+  assert.equal((await handleAdmin(post("http://x", { action: "overview" }), d)).status, 401);
+  const adj = await call(admin, { action: "adjust_credits", user_id: user, amount: 25, reason: "support goodwill", kind: "promo", expires_days: 30 });
+  assert.equal(adj.status, 200); assert.equal(adj.body.promo_credits, 25);
+  assert.equal((await call(admin, { action: "adjust_credits", user_id: user, amount: 5, reason: "" })).status, 400);
+  const set = await call(admin, { action: "update_settings", patch: { daily_budget_usd: 12.5 } }); assert.equal(Number(set.body.daily_budget_usd), 12.5);
+  assert.equal((await call(admin, { action: "update_settings", patch: { id: 2 } })).status, 400);
+  assert.equal((await call(admin, { action: "set_scanner", enabled: false, reason: "incident" })).body.scanner_enabled, false);
+  await call(admin, { action: "set_scanner", enabled: true });
+  await call(admin, { action: "upsert_plan", plan: { id: "pro", monthly_credits: 120 } });
+  assert.equal((await q("select monthly_credits from public.subscription_plans where id='pro'"))[0].monthly_credits, 120);
+  await call(admin, { action: "upsert_plan", plan: { id: "pro", monthly_credits: 100 } });
+  assert.equal((await call(admin, { action: "set_user_disabled", user_id: user, disabled: true, reason: "abuse" })).body.disabled, true);
+  const ov = await call(admin, { action: "overview" }); assert.ok(ov.body.stats.registered_users >= 3 && ov.body.audit.length > 0);
+  const exp = await call(admin, { action: "export", kind: "usage" }); assert.equal(exp.status, 200);
+  assert.ok(!JSON.stringify(exp.body).includes("foods"), "usage export has no scan content");
+  const logs = await q("select action from public.admin_audit_log where admin_id=$1", [admin]);
+  for (const a of ["adjust_credits", "update_settings", "upsert_plan", "disable_user", "export"]) assert.ok(logs.some((l: any) => l.action === a), `audited: ${a}`);
+});

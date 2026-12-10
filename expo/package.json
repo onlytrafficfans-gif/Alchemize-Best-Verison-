@@ -86,6 +86,7 @@
     "zod": "^4.3.5",
     "zustand": "^5.0.2",
     "@kingstinct/react-native-healthkit": "^14.0.2",
+    "react-native-iap": "17.6.2",
     "react-native-nitro-modules": "^0.36.1"
   },
   "devDependencies": {

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react-native';
 import { z } from 'zod';
 import { generateObject } from '@/lib/ai';
+import { handleAiError } from '@/lib/ai-errors';
 import { foodLogsDb } from '@/lib/db/food';
 import { appointmentsDb } from '@/lib/db/appointments';
 import { sendFoodLogToAppleHealth } from '@/lib/healthkit';
@@ -151,6 +152,7 @@ Meal: ${description}`,
           },
         ],
         schema: MealDescriptionSchema,
+        feature: 'meal_text',
       });
     },
     onSuccess: (data) => {
@@ -187,7 +189,7 @@ Meal: ${description}`,
     onError: (error) => {
       console.error('[AddFood] AI meal estimate failed:', error);
       setAiEstimate(null);
-      setAiNotice('Could not estimate this meal right now. You can still enter the nutrition manually.');
+      setAiNotice(handleAiError(error, router) ?? 'Could not estimate this meal right now. You can still enter the nutrition manually.');
     },
   });
 
