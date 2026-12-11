@@ -7,7 +7,7 @@ on:
     paths: ['supabase/**']
 permissions:
   contents: read
-concurrency: { group: ai-credit-ci-${{ github.ref }}, cancel-in-progress: true }
+concurrency: { group: 'ai-credit-ci-${{ github.ref }}', cancel-in-progress: true }
 
 jobs:
   backend:
