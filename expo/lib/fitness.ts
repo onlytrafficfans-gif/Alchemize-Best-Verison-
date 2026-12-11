@@ -227,6 +227,22 @@ export function recommendWorkouts(
   return scored.slice(0, 6).map(s => s.template);
 }
 
+/**
+ * MET-based calorie estimate used when the AI estimator is unavailable.
+ * kcal = MET × 3.5 × body weight (kg) ÷ 200 × minutes (Ainsworth Compendium
+ * intensities: light 3, moderate 6, vigorous 9).
+ */
+export function estimateCaloriesMet(
+  durationMinutes: number,
+  intensity: string,
+  weightKg = 70
+): number {
+  const metByIntensity: Record<string, number> = { low: 3, medium: 6, high: 9 };
+  const met = metByIntensity[intensity] ?? 6;
+  const weight = weightKg > 0 ? weightKg : 70;
+  return Math.round(((met * 3.5 * weight) / 200) * durationMinutes);
+}
+
 export function estimateCalories(durationMinutes: number, intensity: string): number {
   const baseCaloriesPerMinute: Record<string, number> = {
     low: 4,

@@ -300,8 +300,13 @@ export default function TodosScreen() {
   const saveNotes = () => {
     if (!selectedTaskForNotes) return;
 
+    // Use the latest copy of the task so saving notes never reverts a change made
+    // while the modal was open (title, completion, reminder, ...).
+    const current =
+      allTasks.find((task) => task.id === selectedTaskForNotes.id) ?? selectedTaskForNotes;
+
     const updatedTask: Task = {
-      ...selectedTaskForNotes,
+      ...current,
       notes: notesText,
       updatedAt: Date.now(),
     };
@@ -640,10 +645,19 @@ export default function TodosScreen() {
             </ScrollView>
 
             <View style={styles.modalActions}>
+              {notesText.trim().length > 0 && (
+                <TouchableOpacity
+                  style={styles.modalClearButton}
+                  onPress={() => setNotesText('')}
+                  testID="notes-clear"
+                >
+                  <Text style={styles.modalClearText}>Clear</Text>
+                </TouchableOpacity>
+              )}
               <TouchableOpacity style={styles.modalCancelButton} onPress={cancelNotes}>
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.modalSaveButton} onPress={saveNotes}>
+              <TouchableOpacity style={styles.modalSaveButton} onPress={saveNotes} testID="notes-save">
                 <Text style={styles.modalSaveText}>Save Notes</Text>
               </TouchableOpacity>
             </View>
@@ -920,6 +934,16 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600' as const,
     color: 'rgba(255,255,255,0.8)',
+  },
+  modalClearButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 16,
+    alignItems: 'center',
+  },
+  modalClearText: {
+    fontSize: 15,
+    fontWeight: '600' as const,
+    color: '#f87171',
   },
   modalSaveButton: {
     flex: 1,

@@ -47,7 +47,10 @@ const HEALTHKIT_READ_TYPES = [ACTIVE_ENERGY_IDENTIFIER, WorkoutTypeIdentifier, .
 const HEALTHKIT_SHARE_TYPES = [ACTIVE_ENERGY_IDENTIFIER, WorkoutTypeIdentifier, ...DIETARY_IDENTIFIERS];
 
 const APP_BUNDLE_ID = 'app.repo.alchemize-level-up';
-const IMPORT_DAYS = 7;
+const SYNC_REPORT_KEY = '@alchemize_apple_health_sync_report';
+const IMPORT_DAYS_KEY = '@alchemize_apple_health_import_days';
+/** Historical window used for the first import of each data type. */
+const DEFAULT_IMPORT_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60_000;
 const ML_PER_OUNCE = 29.5735;
@@ -65,6 +68,20 @@ export interface AppleHealthStatus {
   /** True when the switch is on but Apple still needs the user to grant access. */
   needsPermission: boolean;
   lastSyncedAt: string | null;
+  /** Outcome of the most recent sync attempt, for the status display. */
+  lastReport: AppleHealthSyncReport | null;
+}
+
+export interface AppleHealthSyncReport {
+  at: string;
+  success: boolean;
+  partial: boolean;
+  imported: number;
+  sent: number;
+  nutritionImported: number;
+  nutritionSent: number;
+  /** Human-readable names of the streams that failed, empty on success. */
+  failedCategories: string[];
 }
 
 export interface AppleHealthSyncResult {
@@ -129,14 +146,62 @@ async function setLastSyncTime(time: string): Promise<void> {
   }
 }
 
+/** Outcome of the last sync attempt — what was imported, sent and what failed. */
+export async function getLastSyncReport(): Promise<AppleHealthSyncReport | null> {
+  try {
+    const raw = await AsyncStorage.getItem(SYNC_REPORT_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as AppleHealthSyncReport;
+  } catch {
+    return null;
+  }
+}
+
+async function setLastSyncReport(report: AppleHealthSyncReport): Promise<void> {
+  try {
+    await AsyncStorage.setItem(SYNC_REPORT_KEY, JSON.stringify(report));
+  } catch (error) {
+    console.error('[AppleHealth] Error saving sync report:', error);
+  }
+}
+
+/** How far back the first import reaches (days). Defaults to 30. */
+export async function getImportWindowDays(): Promise<number> {
+  try {
+    const raw = await AsyncStorage.getItem(IMPORT_DAYS_KEY);
+    const days = Number(raw);
+    return Number.isFinite(days) && days > 0 ? days : DEFAULT_IMPORT_DAYS;
+  } catch {
+    return DEFAULT_IMPORT_DAYS;
+  }
+}
+
+export async function setImportWindowDays(days: number): Promise<void> {
+  const value = Math.max(1, Math.round(days));
+  try {
+    await AsyncStorage.setItem(IMPORT_DAYS_KEY, String(value));
+  } catch (error) {
+    console.error('[AppleHealth] Error saving import window:', error);
+  }
+}
+
 /** Authorization and connection state, read without ever prompting the user. */
 export async function getAppleHealthStatus(): Promise<AppleHealthStatus> {
   const { supported, reason } = isHealthKitSupported();
   const enabled = supported ? await isAppleHealthEnabled() : false;
   const lastSyncedAt = await getLastSyncTime();
+  const lastReport = await getLastSyncReport();
 
   if (!supported) {
-    return { supported, reason, enabled: false, authorization: 'unknown', needsPermission: false, lastSyncedAt };
+    return {
+      supported,
+      reason,
+      enabled: false,
+      authorization: 'unknown',
+      needsPermission: false,
+      lastSyncedAt,
+      lastReport,
+    };
   }
 
   const authorization = await readAuthorization();
@@ -147,6 +212,7 @@ export async function getAppleHealthStatus(): Promise<AppleHealthStatus> {
     authorization,
     needsPermission: enabled && (authorization === 'notDetermined' || authorization === 'denied'),
     lastSyncedAt,
+    lastReport,
   };
 }
 
@@ -307,13 +373,26 @@ async function runSync(allowPrompt: boolean): Promise<AppleHealthSyncResult> {
     failures.push('nutrition could not be imported');
   }
 
-  // Only a fully successful sync moves the "last synced" timestamp forward.
+  // Only a fully successful sync moves the "last synced" timestamp forward, but
+  // every attempt records a report so the status can show what did and did not work.
   const success = failures.length === 0;
+  const moved =
+    counts.sent + counts.imported + counts.nutritionSent + counts.nutritionImported > 0;
+
+  await setLastSyncReport({
+    at: new Date().toISOString(),
+    success,
+    partial: !success && moved,
+    imported: counts.imported,
+    sent: counts.sent,
+    nutritionImported: counts.nutritionImported,
+    nutritionSent: counts.nutritionSent,
+    failedCategories: failures,
+  });
+
   if (success) {
     await setLastSyncTime(new Date().toISOString());
   } else {
-    const moved =
-      counts.sent + counts.imported + counts.nutritionSent + counts.nutritionImported > 0;
     return {
       ...counts,
       success: false,
@@ -512,8 +591,9 @@ async function saveSession(session: WorkoutSession, category?: string): Promise<
 
 async function pullWorkoutsFromHealth(): Promise<number> {
   const anchor = await readAnchor(WORKOUT_ANCHOR_KEY);
+  const importDays = await getImportWindowDays();
   const endDate = new Date();
-  const startDate = new Date(endDate.getTime() - IMPORT_DAYS * DAY_MS);
+  const startDate = new Date(endDate.getTime() - importDays * DAY_MS);
 
   const response = await queryWorkoutSamplesWithAnchor({
     // A stored anchor already limits the query to samples we have not seen yet.
@@ -525,51 +605,66 @@ async function pullWorkoutsFromHealth(): Promise<number> {
   const { workoutSessionsDb, normalizedMetricsDb } = await import('./database');
 
   let imported = 0;
+  let failed = 0;
   for (const workout of response.workouts) {
     // Workouts Alchemize already sent to Apple Health are already in the app.
     if (workout.sourceRevision?.source?.bundleIdentifier === APP_BUNDLE_ID) continue;
 
     const id = `healthkit_${workout.uuid}`;
-    if (await workoutSessionsDb.getById(id)) continue;
 
-    const rawDuration = workout.duration?.quantity;
-    const fallbackDuration = (workout.endDate.getTime() - workout.startDate.getTime()) / MINUTE_MS;
-    const minutes =
-      Number.isFinite(rawDuration) && rawDuration > 0
-        ? Math.max(1, Math.round(rawDuration))
-        : Math.max(1, Math.round(fallbackDuration));
-    const calories =
-      workout.totalEnergyBurned && Number.isFinite(workout.totalEnergyBurned.quantity)
-        ? Math.round(workout.totalEnergyBurned.quantity)
-        : null;
-    const startedAt = workout.startDate.getTime();
+    try {
+      if (await workoutSessionsDb.getById(id)) continue;
 
-    await workoutSessionsDb.create({
-      id,
-      templateId: 'healthkit',
-      startedAt,
-      endedAt: workout.endDate.getTime(),
-      durationMinutes: minutes,
-      completed: true,
-      caloriesEstimate: calories,
-      source: 'wearable',
-    });
+      const rawDuration = workout.duration?.quantity;
+      const fallbackDuration = (workout.endDate.getTime() - workout.startDate.getTime()) / MINUTE_MS;
+      const minutes =
+        Number.isFinite(rawDuration) && rawDuration > 0
+          ? Math.max(1, Math.round(rawDuration))
+          : Math.max(1, Math.round(fallbackDuration));
+      const calories =
+        workout.totalEnergyBurned && Number.isFinite(workout.totalEnergyBurned.quantity)
+          ? Math.round(workout.totalEnergyBurned.quantity)
+          : null;
+      const startedAt = workout.startDate.getTime();
 
-    const dateStr = workout.startDate.toISOString().split('T')[0];
-    await normalizedMetricsDb.upsert({
-      id: `healthkit_${dateStr}`,
-      date: dateStr,
-      activeMinutes: minutes,
-      caloriesActive: calories ?? 0,
-      steps: 0,
-      source: 'wearable',
-      deviceType: 'none',
-    });
+      await workoutSessionsDb.create({
+        id,
+        templateId: 'healthkit',
+        startedAt,
+        endedAt: workout.endDate.getTime(),
+        durationMinutes: minutes,
+        completed: true,
+        caloriesEstimate: calories,
+        source: 'wearable',
+      });
 
-    imported++;
+      const dateStr = workout.startDate.toISOString().split('T')[0];
+      await normalizedMetricsDb.upsert({
+        id: `healthkit_${dateStr}`,
+        date: dateStr,
+        activeMinutes: minutes,
+        caloriesActive: calories ?? 0,
+        steps: 0,
+        source: 'wearable',
+        deviceType: 'none',
+      });
+
+      imported++;
+    } catch (error) {
+      // One malformed workout must not abort the whole import.
+      failed++;
+      console.error('[AppleHealth] Could not import workout', workout?.uuid, error);
+    }
   }
 
-  await writeAnchor(WORKOUT_ANCHOR_KEY, response.newAnchor);
+  // Advancing the anchor would skip a record that failed, so only advance when
+  // every sample was handled. Re-reads are deduplicated by sample id.
+  if (failed === 0) {
+    await writeAnchor(WORKOUT_ANCHOR_KEY, response.newAnchor);
+  }
+  if (failed > 0 && imported === 0) {
+    throw new Error(`${failed} workout${failed === 1 ? '' : 's'} could not be imported`);
+  }
   return imported;
 }
 
@@ -677,8 +772,9 @@ const MEAL_TYPES = Object.keys(MEAL_HOURS) as FoodLog['mealType'][];
 
 async function pullNutritionFromHealth(): Promise<number> {
   const anchor = await readAnchor(NUTRITION_ANCHOR_KEY);
+  const importDays = await getImportWindowDays();
   const endDate = new Date();
-  const startDate = new Date(endDate.getTime() - IMPORT_DAYS * DAY_MS);
+  const startDate = new Date(endDate.getTime() - importDays * DAY_MS);
 
   const response = await queryQuantitySamplesWithAnchor(DIETARY_ENERGY_IDENTIFIER, {
     filter: anchor ? undefined : { date: { startDate, endDate } },
@@ -690,34 +786,46 @@ async function pullNutritionFromHealth(): Promise<number> {
   const { foodLogsDb } = await import('./database');
 
   let imported = 0;
+  let failed = 0;
   for (const sample of response.samples) {
     // Nutrition Alchemize already sent to Apple Health is already in the app.
     if (sample.sourceRevision?.source?.bundleIdentifier === APP_BUNDLE_ID) continue;
 
     const id = `healthkit_nutrition_${sample.uuid}`;
-    if (await foodLogsDb.getById(id)) continue;
 
-    await foodLogsDb.create({
-      id,
-      foodName: 'Apple Health entry',
-      servingDescription: 'Synced from Apple Health',
-      calories: Math.round(sample.quantity),
-      proteinGrams: null,
-      carbGrams: null,
-      fatGrams: null,
-      sugarGrams: null,
-      fiberGrams: null,
-      mealType: mealTypeFor(sample.startDate),
-      sourceType: 'health',
-      loggedAt: sample.startDate.getTime(),
-      isLocked: false,
-      calendarEventId: null,
-    });
+    try {
+      if (await foodLogsDb.getById(id)) continue;
 
-    imported++;
+      await foodLogsDb.create({
+        id,
+        foodName: 'Apple Health entry',
+        servingDescription: 'Synced from Apple Health',
+        calories: Math.round(sample.quantity),
+        proteinGrams: null,
+        carbGrams: null,
+        fatGrams: null,
+        sugarGrams: null,
+        fiberGrams: null,
+        mealType: mealTypeFor(sample.startDate),
+        sourceType: 'health',
+        loggedAt: sample.startDate.getTime(),
+        isLocked: false,
+        calendarEventId: null,
+      });
+
+      imported++;
+    } catch (error) {
+      failed++;
+      console.error('[AppleHealth] Could not import nutrition sample', sample?.uuid, error);
+    }
   }
 
-  await writeAnchor(NUTRITION_ANCHOR_KEY, response.newAnchor);
+  if (failed === 0) {
+    await writeAnchor(NUTRITION_ANCHOR_KEY, response.newAnchor);
+  }
+  if (failed > 0 && imported === 0) {
+    throw new Error(`${failed} nutrition entr${failed === 1 ? 'y' : 'ies'} could not be imported`);
+  }
   return imported;
 }
 

@@ -44,7 +44,11 @@ import {
   Send,
   Users,
   ExternalLink,
+  Sparkles,
 } from 'lucide-react-native';
+import { useWallet } from '@/lib/credits';
+import { adminCall } from '@/lib/admin';
+import { useQuery } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { resetDatabase } from '@/lib/db/core';
@@ -56,6 +60,8 @@ import {
   disconnectAppleHealth,
   syncWithAppleHealth,
   getAppleHealthStatus,
+  getImportWindowDays,
+  setImportWindowDays,
   type AppleHealthStatus,
 } from '@/lib/healthkit';
 
@@ -95,6 +101,8 @@ const DEFAULT_FEATURES: { id: string; title: string }[] = [
 export default function SettingsScreen() {
   const router = useRouter();
   const { logout, user } = useAuth();
+  const wallet = useWallet(!!user);
+  const isAdmin = useQuery({ queryKey: ['admin-who'], queryFn: () => adminCall<{ admin: boolean }>('whoami'), enabled: !!user, retry: false, staleTime: 10 * 60_000 }).data?.admin === true;
   
   const defaultProfile = useMemo(() => getDefaultProfile(user), [user]);
   const [profile, setProfile] = useState<UserProfileData>(defaultProfile);
@@ -113,6 +121,7 @@ export default function SettingsScreen() {
   const [healthStatus, setHealthStatus] = useState<AppleHealthStatus | null>(null);
   const [healthSyncFailed, setHealthSyncFailed] = useState(false);
   const [isSyncingHealthKit, setIsSyncingHealthKit] = useState(false);
+  const [importWindowDays, setImportWindowDaysState] = useState(30);
   const { theme, setTheme } = useTheme();
   const [pwaInstallPrompt, setPwaInstallPrompt] = useState<any>(null);
   const [isPwaInstalled, setIsPwaInstalled] = useState(false);
@@ -247,6 +256,7 @@ export default function SettingsScreen() {
       setHealthStatus(status);
       setAppleHealthEnabled(status.enabled);
       setHealthKitLastSync(status.lastSyncedAt);
+      setImportWindowDaysState(await getImportWindowDays());
     } catch (error) {
       console.error('[Settings] Error loading Apple Health status:', error);
     }
@@ -480,6 +490,13 @@ export default function SettingsScreen() {
     } finally {
       setIsSyncingHealthKit(false);
     }
+  };
+
+  const handleImportWindowChange = async (days: number) => {
+    setImportWindowDaysState(days);
+    await setImportWindowDays(days);
+    // A wider window only takes effect on the next import, so sync right away.
+    if (appleHealthEnabled) handleSyncNow();
   };
 
   const appleHealthStatusLabel = (): string => {
@@ -851,6 +868,34 @@ export default function SettingsScreen() {
                 </View>
               </View>
             </PressableScale>
+
+            <PressableScale style={styles.settingRow} onPress={() => router.push('/subscription' as any)}>
+              <View style={styles.settingRowLeft}>
+                <View style={styles.iconContainer}>
+                  <Sparkles color="#a78bfa" size={20} />
+                </View>
+                <View style={styles.settingTextContainer}>
+                  <Text style={styles.settingTitle}>AI Credits & Plans</Text>
+                  <Text style={styles.settingSubtitle}>{wallet.data ? `${wallet.data.available} scans left · ${wallet.data.plan_name}` : 'Manage your plan and credits'}</Text>
+                </View>
+              </View>
+              <ChevronRight color="#666" size={20} />
+            </PressableScale>
+
+            {isAdmin ? (
+              <PressableScale style={styles.settingRow} onPress={() => router.push('/admin' as any)}>
+                <View style={styles.settingRowLeft}>
+                  <View style={styles.iconContainer}>
+                    <Shield color="#a78bfa" size={20} />
+                  </View>
+                  <View style={styles.settingTextContainer}>
+                    <Text style={styles.settingTitle}>Admin</Text>
+                    <Text style={styles.settingSubtitle}>AI usage, credits and budgets</Text>
+                  </View>
+                </View>
+                <ChevronRight color="#666" size={20} />
+              </PressableScale>
+            ) : null}
           </>
         )}
       </View>
@@ -937,6 +982,63 @@ export default function SettingsScreen() {
             ios_backgroundColor="#2a2a2a"
           />
         </View>
+
+        {appleHealthEnabled && (
+          <View style={styles.healthWindowRow}>
+            <Text style={styles.healthWindowLabel}>Import history</Text>
+            {[30, 90, 180].map((days) => (
+              <PressableScale
+                key={days}
+                style={[
+                  styles.healthWindowChip,
+                  importWindowDays === days && styles.healthWindowChipActive,
+                ]}
+                onPress={() => handleImportWindowChange(days)}
+              >
+                <Text
+                  style={[
+                    styles.healthWindowChipText,
+                    importWindowDays === days && styles.healthWindowChipTextActive,
+                  ]}
+                >
+                  {days} days
+                </Text>
+              </PressableScale>
+            ))}
+          </View>
+        )}
+
+        {appleHealthEnabled && healthStatus?.lastReport && (
+          <View style={styles.healthReportCard} testID="apple-health-report">
+            <Text style={styles.healthReportTitle}>
+              {healthStatus.lastReport.success
+                ? 'Last sync complete'
+                : healthStatus.lastReport.partial
+                  ? 'Last sync was incomplete'
+                  : 'Last sync did not finish'}{' '}
+              · {formatLastSync(healthStatus.lastReport.at)}
+            </Text>
+            <Text style={styles.healthReportBody}>
+              Imported {healthStatus.lastReport.imported} workouts and{' '}
+              {healthStatus.lastReport.nutritionImported} nutrition entries · Sent{' '}
+              {healthStatus.lastReport.sent} workouts and {healthStatus.lastReport.nutritionSent} nutrition
+              entries
+            </Text>
+            {healthStatus.lastReport.failedCategories.length > 0 && (
+              <Text style={styles.healthReportFailed}>
+                Not synced: {healthStatus.lastReport.failedCategories.join(', ')}
+              </Text>
+            )}
+            <PressableScale
+              style={styles.healthRetryBtn}
+              onPress={handleSyncNow}
+            >
+              <Text style={styles.healthRetryText}>
+                {isSyncingHealthKit ? 'Syncing…' : 'Retry Sync'}
+              </Text>
+            </PressableScale>
+          </View>
+        )}
 
         <PressableScale style={styles.settingRow} onPress={handleToggleNotifications}>
           <View style={styles.settingRowLeft}>
@@ -1660,6 +1762,75 @@ const styles = StyleSheet.create({
     letterSpacing: 1.4,
     marginBottom: 12,
     marginLeft: 4,
+  },
+  healthWindowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
+  healthWindowLabel: {
+    flex: 1,
+    fontSize: 12,
+    color: '#888',
+  },
+  healthWindowChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: '#1a1a1a',
+    borderWidth: 1,
+    borderColor: '#2a2a2a',
+  },
+  healthWindowChipActive: {
+    backgroundColor: 'rgba(239, 68, 68, 0.2)',
+    borderColor: '#ef4444',
+  },
+  healthWindowChipText: {
+    fontSize: 12,
+    color: '#888',
+  },
+  healthWindowChipTextActive: {
+    color: '#fff',
+  },
+  healthReportCard: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.2)',
+  },
+  healthReportTitle: {
+    fontSize: 13,
+    fontWeight: '600' as const,
+    color: '#f87171',
+    marginBottom: 6,
+  },
+  healthReportBody: {
+    fontSize: 12,
+    color: '#aaa',
+    lineHeight: 17,
+  },
+  healthReportFailed: {
+    fontSize: 12,
+    color: '#fbbf24',
+    marginTop: 6,
+  },
+  healthRetryBtn: {
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(239, 68, 68, 0.25)',
+  },
+  healthRetryText: {
+    fontSize: 12,
+    fontWeight: '600' as const,
+    color: '#fff',
   },
   settingRow: {
     flexDirection: 'row',

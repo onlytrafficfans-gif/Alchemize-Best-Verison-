@@ -102,14 +102,30 @@ export interface FinancialIncome {
   createdAt: number;
 }
 
+export type ExpenseRecurrence =
+  | 'none'
+  | 'daily'
+  | 'weekly'
+  | 'biweekly'
+  | 'monthly'
+  | 'quarterly'
+  | 'yearly';
+
 export interface FinancialExpense {
   id: string;
   expenseName: string;
   expenseAmount: number;
   expenseCategory: 'bills' | 'business' | 'personal' | 'food' | 'transport' | 'entertainment' | 'shopping' | 'health' | 'education' | 'other';
+  /** First occurrence (the date the user picked for the expense). */
   expenseDate: number;
   notes: string;
   createdAt: number;
+  /** Repeat pattern; absent or 'none' means a one-time expense. */
+  recurrence?: ExpenseRecurrence;
+  /** Optional last day the series may occur (inclusive), null/absent = open-ended. */
+  recurrenceEndDate?: number | null;
+  /** Occurrence dates the user deleted individually ("YYYY-MM-DD"). */
+  recurrenceExceptions?: string[];
 }
 
 export interface FinancialNote {

@@ -8,8 +8,12 @@ Run from `expo/` before every release:
 npm install --legacy-peer-deps
 npx tsc --noEmit
 npm run lint
-npm run validate:final
+npm run validate:final        # includes the feature regression suite
+npm run test:regression       # feature regression suite on its own
 ```
+
+`docs/qa/FEATURE_INVENTORY.md` records every feature, its test coverage and its
+verification status. Keep it current when a feature is added, repaired or removed.
 
 ## Required Build-Time Environment
 
@@ -20,16 +24,21 @@ build environment (never committed). `expo/.env.example` lists them.
 | --- | --- | --- |
 | `EXPO_PUBLIC_SUPABASE_URL` | Supabase project (auth, journal, image upload) | sign-in and journal screens fall back to their error state |
 | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon key | same |
-| `EXPO_PUBLIC_AI_API_URL` | base URL of the AI proxy | the AI workout calorie estimate reports "AI service is not configured" (manual calories and local estimates still work) |
 
-## The AI Proxy Has To Be Hosted
+## AI Runtime
 
-`expo/lib/ai.ts` posts to `${EXPO_PUBLIC_AI_API_URL}/api/ai/object`, served by
-`expo/backend/ai/server.mjs`. That service holds `AI_API_KEY` server-side; the key
-must never ship in the bundle or carry an `EXPO_PUBLIC_` prefix. The server has no
-dependencies — run `node backend/ai/server.mjs` on any Node host, expose it over
-HTTPS, and point `EXPO_PUBLIC_AI_API_URL` at its origin. `GET /health` reports
-whether a key is configured.
+`expo/lib/ai.ts` delegates structured text and photo requests to the installed
+`@rork-ai/toolkit-sdk`, which uses Rork AI Cloud. The app does not require
+`EXPO_PUBLIC_AI_API_URL`, a provider API key, or a separately hosted AI proxy.
+Rork documents AI Cloud as requiring no backend setup; usage consumes the Rork
+project's available credits. See [Rork AI Cloud documentation](https://docs.rork.com/building-complex-apps/backend/what-is-rork-toolkit).
+
+The standalone `expo/backend/ai/server.mjs` proxy is not used by the current app
+adapter. Automated checks verify the SDK wiring and local workout fallback, but
+they do not make paid model requests. Verify live text and photo estimates in the
+Rork app with AI Cloud enabled and credits available. If an AI request fails, the
+workout screen offers a clearly labeled local estimate and food logging remains
+available through manual entry.
 
 ## Supabase Schema
 

@@ -1,6 +1,6 @@
 import { invalidateFoodLogs } from '../../services/queryInvalidationService';
 import React, { useState, useCallback } from 'react';
-import { View, StyleSheet, TextInput, Text, ScrollView, Alert, Platform, KeyboardAvoidingView } from 'react-native';
+import { View, StyleSheet, TextInput, Text, ScrollView, Alert, Platform, KeyboardAvoidingView, ActivityIndicator } from 'react-native';
 import { TouchableOpacity } from '@/components/HapticTouchable';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -12,7 +12,11 @@ import {
   Check,
   Zap,
   Search,
+  Sparkles,
 } from 'lucide-react-native';
+import { z } from 'zod';
+import { generateObject } from '@/lib/ai';
+import { handleAiError } from '@/lib/ai-errors';
 import { foodLogsDb } from '@/lib/db/food';
 import { appointmentsDb } from '@/lib/db/appointments';
 import { sendFoodLogToAppleHealth } from '@/lib/healthkit';
@@ -38,6 +42,30 @@ const QUICK_FOODS = [
   { name: 'Sweet Potato', calories: 103, protein: 2, carbs: 24, fat: 0, emoji: '🍠' },
 ];
 
+const MealDescriptionSchema = z.object({
+  mealName: z.string().describe('Short name for the whole meal, e.g. "Bacon and eggs breakfast"'),
+  items: z.array(z.object({
+    name: z.string().describe('Specific food name, e.g. "Scrambled eggs"'),
+    serving: z.string().describe('Estimated serving size, e.g. "2 large eggs (~100 g)"'),
+    calories: z.number().describe('Estimated calories for that serving'),
+    protein: z.number().describe('Protein in grams'),
+    carbs: z.number().describe('Carbohydrates in grams'),
+    fat: z.number().describe('Fat in grams'),
+    fiber: z.number().describe('Dietary fiber in grams'),
+    sugar: z.number().describe('Sugar in grams'),
+  })),
+  confidence: z.enum(['low', 'medium', 'high']).describe('Confidence in the estimate'),
+  notes: z.string().describe('One short sentence on assumptions or uncertainty'),
+});
+
+type MealDescriptionEstimate = z.infer<typeof MealDescriptionSchema>;
+
+const MEAL_DESCRIPTION_PROMPT = `You are a nutritionist estimating a meal from a written description.
+
+Use standard reference values (USDA FoodData Central) for each identified food and the serving the user described. If a quantity is not stated, assume one typical serving and say so in the notes. Round to sensible numbers and do not invent precision you cannot support.
+
+Return every food item separately, then the meal as a whole.`;
+
 export default function AddMealScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ meal?: string }>();
@@ -51,10 +79,15 @@ export default function AddMealScreen() {
   const [protein, setProtein] = useState('');
   const [carbs, setCarbs] = useState('');
   const [fat, setFat] = useState('');
+  const [fiber, setFiber] = useState('');
+  const [sugar, setSugar] = useState('');
   const [servingSize, setServingSize] = useState('');
   const [mealType, setMealType] = useState<MealType>(initialMealType);
   const [showMealPicker, setShowMealPicker] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [aiDescription, setAiDescription] = useState('');
+  const [aiEstimate, setAiEstimate] = useState<MealDescriptionEstimate | null>(null);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
 
   const createMutation = useMutation({
     mutationFn: async (foodLog: FoodLog) => {
@@ -104,6 +137,62 @@ export default function AddMealScreen() {
 
   const { mutate: createFood } = createMutation;
 
+  const estimateMealMutation = useMutation({
+    mutationFn: async () => {
+      const description = aiDescription.trim();
+      if (!description) return null;
+
+      return generateObject({
+        messages: [
+          {
+            role: 'user',
+            content: `${MEAL_DESCRIPTION_PROMPT}
+
+Meal: ${description}`,
+          },
+        ],
+        schema: MealDescriptionSchema,
+        feature: 'meal_text',
+      });
+    },
+    onSuccess: (data) => {
+      if (!data) return;
+
+      const totals = data.items.reduce(
+        (acc, item) => ({
+          calories: acc.calories + item.calories,
+          protein: acc.protein + item.protein,
+          carbs: acc.carbs + item.carbs,
+          fat: acc.fat + item.fat,
+          fiber: acc.fiber + item.fiber,
+          sugar: acc.sugar + item.sugar,
+        }),
+        { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0 }
+      );
+
+      setAiEstimate(data);
+      setName(data.mealName || aiDescription.trim());
+      setCalories(String(Math.round(totals.calories)));
+      setProtein(String(Math.round(totals.protein)));
+      setCarbs(String(Math.round(totals.carbs)));
+      setFat(String(Math.round(totals.fat)));
+      setFiber(String(Math.round(totals.fiber)));
+      setSugar(String(Math.round(totals.sugar)));
+      setServingSize(
+        data.items.length === 1 ? data.items[0].serving : `${data.items.length} items`
+      );
+      setAiNotice(
+        `Estimated from your description (${data.confidence} confidence). Check the items below and adjust anything before saving.${data.notes ? ` ${data.notes}` : ''}`
+      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    },
+    onError: (error) => {
+      console.error('[AddFood] AI meal estimate failed:', error);
+      setAiEstimate(null);
+      setAiNotice(handleAiError(error, router) ?? 'Could not estimate this meal right now. You can still enter the nutrition manually.');
+    },
+  });
+
   const handleSave = useCallback(() => {
     if (!name.trim()) {
       Alert.alert('Error', 'Please enter a food name');
@@ -122,8 +211,8 @@ export default function AddMealScreen() {
       proteinGrams: protein ? parseFloat(protein) : null,
       carbGrams: carbs ? parseFloat(carbs) : null,
       fatGrams: fat ? parseFloat(fat) : null,
-      sugarGrams: null,
-      fiberGrams: null,
+      sugarGrams: sugar ? parseFloat(sugar) : null,
+      fiberGrams: fiber ? parseFloat(fiber) : null,
       mealType,
       sourceType: 'manual',
       loggedAt: Date.now(),
@@ -132,7 +221,7 @@ export default function AddMealScreen() {
     };
 
     createFood(foodLog);
-  }, [name, calories, protein, carbs, fat, servingSize, mealType, createFood]);
+  }, [name, calories, protein, carbs, fat, fiber, sugar, servingSize, mealType, createFood]);
 
   const handleQuickFood = useCallback((food: typeof QUICK_FOODS[0]) => {
     setName(food.name);
@@ -200,6 +289,64 @@ export default function AddMealScreen() {
                   {mealType === meal.value && <Check size={18} color="#22c55e" />}
                 </TouchableOpacity>
               ))}
+            </View>
+          )}
+        </View>
+
+        <View style={styles.aiSection}>
+          <View style={styles.aiHeader}>
+            <Sparkles size={16} color="#a78bfa" />
+            <Text style={styles.aiTitle}>Describe Food With AI</Text>
+          </View>
+          <TextInput
+            style={styles.aiInput}
+            value={aiDescription}
+            onChangeText={(text) => {
+              setAiDescription(text);
+              setAiNotice(null);
+            }}
+            placeholder="e.g. Two scrambled eggs, three slices of bacon, buttered toast, and orange juice"
+            placeholderTextColor="#555"
+            multiline
+            numberOfLines={3}
+            textAlignVertical="top"
+            testID="ai-meal-description"
+          />
+          <TouchableOpacity
+            style={[
+              styles.aiButton,
+              (!aiDescription.trim() || estimateMealMutation.isPending) && styles.aiButtonDisabled,
+            ]}
+            onPress={() => estimateMealMutation.mutate()}
+            disabled={!aiDescription.trim() || estimateMealMutation.isPending}
+            testID="ai-meal-estimate"
+          >
+            {estimateMealMutation.isPending ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <>
+                <Sparkles size={16} color="#fff" />
+                <Text style={styles.aiButtonText}>Estimate With AI</Text>
+              </>
+            )}
+          </TouchableOpacity>
+
+          {aiNotice && <Text style={styles.aiNotice}>{aiNotice}</Text>}
+
+          {aiEstimate && aiEstimate.items.length > 0 && (
+            <View style={styles.aiItemsCard}>
+              {aiEstimate.items.map((item, index) => (
+                <View key={`${item.name}-${index}`} style={styles.aiItemRow}>
+                  <View style={styles.aiItemInfo}>
+                    <Text style={styles.aiItemName}>{item.name}</Text>
+                    <Text style={styles.aiItemServing}>{item.serving}</Text>
+                  </View>
+                  <Text style={styles.aiItemCalories}>{Math.round(item.calories)} cal</Text>
+                </View>
+              ))}
+              <Text style={styles.aiItemsHint}>
+                These are estimates — edit the fields below before logging.
+              </Text>
             </View>
           )}
         </View>
@@ -314,6 +461,36 @@ export default function AddMealScreen() {
                 style={styles.macroInput}
                 value={fat}
                 onChangeText={setFat}
+                placeholder="0"
+                placeholderTextColor="#444"
+                keyboardType="decimal-pad"
+              />
+              <Text style={styles.macroUnit}>g</Text>
+            </View>
+          </View>
+
+          <View style={[styles.macrosGrid, styles.macrosGridSecondRow]}>
+            <View style={styles.macroCard}>
+              <View style={[styles.macroDot, { backgroundColor: '#a78bfa' }]} />
+              <Text style={styles.macroLabel}>Fiber</Text>
+              <TextInput
+                style={styles.macroInput}
+                value={fiber}
+                onChangeText={setFiber}
+                placeholder="0"
+                placeholderTextColor="#444"
+                keyboardType="decimal-pad"
+              />
+              <Text style={styles.macroUnit}>g</Text>
+            </View>
+
+            <View style={styles.macroCard}>
+              <View style={[styles.macroDot, { backgroundColor: '#f472b6' }]} />
+              <Text style={styles.macroLabel}>Sugar</Text>
+              <TextInput
+                style={styles.macroInput}
+                value={sugar}
+                onChangeText={setSugar}
                 placeholder="0"
                 placeholderTextColor="#444"
                 keyboardType="decimal-pad"
@@ -445,6 +622,92 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: '500' as const,
   },
+  aiSection: {
+    marginBottom: 24,
+    backgroundColor: 'rgba(139, 92, 246, 0.08)',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.2)',
+  },
+  aiHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  aiTitle: {
+    fontSize: 14,
+    fontWeight: '600' as const,
+    color: '#c4b5fd',
+  },
+  aiInput: {
+    backgroundColor: 'rgba(0,0,0,0.3)',
+    borderRadius: 12,
+    padding: 14,
+    fontSize: 15,
+    color: '#fff',
+    minHeight: 80,
+  },
+  aiButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#8b5cf6',
+    borderRadius: 12,
+    paddingVertical: 14,
+    marginTop: 12,
+  },
+  aiButtonDisabled: {
+    opacity: 0.5,
+  },
+  aiButtonText: {
+    fontSize: 15,
+    fontWeight: '600' as const,
+    color: '#fff',
+  },
+  aiNotice: {
+    fontSize: 13,
+    color: '#c4b5fd',
+    lineHeight: 18,
+    marginTop: 12,
+  },
+  aiItemsCard: {
+    marginTop: 12,
+    backgroundColor: 'rgba(0,0,0,0.25)',
+    borderRadius: 12,
+    padding: 12,
+    gap: 10,
+  },
+  aiItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  aiItemInfo: {
+    flex: 1,
+  },
+  aiItemName: {
+    fontSize: 14,
+    fontWeight: '600' as const,
+    color: '#fff',
+  },
+  aiItemServing: {
+    fontSize: 12,
+    color: '#888',
+    marginTop: 2,
+  },
+  aiItemCalories: {
+    fontSize: 13,
+    fontWeight: '600' as const,
+    color: '#22c55e',
+  },
+  aiItemsHint: {
+    fontSize: 12,
+    color: '#666',
+    fontStyle: 'italic' as const,
+  },
   quickSection: {
     marginBottom: 24,
   },
@@ -521,6 +784,9 @@ const styles = StyleSheet.create({
   macrosGrid: {
     flexDirection: 'row',
     gap: 10,
+  },
+  macrosGridSecondRow: {
+    marginTop: 10,
   },
   macroCard: {
     flex: 1,

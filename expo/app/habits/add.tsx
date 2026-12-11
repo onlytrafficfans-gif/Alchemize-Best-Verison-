@@ -8,6 +8,7 @@ import { BlurView } from 'expo-blur';
 import { X, Timer, CheckSquare, Hash, Bell } from 'lucide-react-native';
 import { habitsDb } from '@/lib/db';
 import { isAlarmSupported, isValidAlarmTime, scheduleHabitAlarm } from '@/lib/habitAlarms';
+import TimePicker12h from '@/components/TimePicker12h';
 import type { Habit, HabitType } from '@/types';
 import { ASSETS } from '@/constants/assets';
 
@@ -78,7 +79,7 @@ export default function AddHabitScreen() {
     }
 
     if (alarmEnabled && !isValidAlarmTime(alarmTime)) {
-      Alert.alert('Set an alarm time', 'Enter a time like 07:30 (24-hour format).');
+      Alert.alert('Set an alarm time', 'Choose the time your reminder should ring.');
       return;
     }
 
@@ -256,7 +257,14 @@ export default function AddHabitScreen() {
             <View style={styles.alarmRow}>
               <TouchableOpacity
                 style={[styles.alarmToggle, alarmEnabled && styles.alarmToggleActive]}
-                onPress={() => setAlarmEnabled((prev) => !prev)}
+                onPress={() => {
+                  setAlarmEnabled((prev) => {
+                    const next = !prev;
+                    // Start from a sensible morning reminder instead of an empty field.
+                    if (next && !isValidAlarmTime(alarmTime)) setAlarmTime('07:00');
+                    return next;
+                  });
+                }}
                 testID="habit-alarm-toggle"
               >
                 <Bell color={alarmEnabled ? '#0B0B1A' : '#C9A7FF'} size={18} />
@@ -264,18 +272,10 @@ export default function AddHabitScreen() {
                   {alarmEnabled ? 'Alarm On' : 'Alarm Off'}
                 </Text>
               </TouchableOpacity>
-              {alarmEnabled && (
-                <TextInput
-                  style={[styles.input, styles.alarmInput]}
-                  value={alarmTime}
-                  onChangeText={setAlarmTime}
-                  placeholder="07:30"
-                  placeholderTextColor="rgba(201, 167, 255, 0.4)"
-                  keyboardType={Platform.OS === 'web' ? 'default' : 'numbers-and-punctuation'}
-                  testID="habit-alarm-time"
-                />
-              )}
             </View>
+            {alarmEnabled && (
+              <TimePicker12h value={alarmTime} onChange={setAlarmTime} testID="habit-alarm-time" />
+            )}
             {alarmEnabled && !isAlarmSupported() && (
               <Text style={styles.alarmHint}>Alarms ring on the iOS and Android app.</Text>
             )}

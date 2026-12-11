@@ -501,7 +501,10 @@ export async function initDatabase(): Promise<SQLite.SQLiteDatabase | null> {
       expenseCategory TEXT NOT NULL,
       expenseDate INTEGER NOT NULL,
       notes TEXT NOT NULL DEFAULT '',
-      createdAt INTEGER NOT NULL
+      createdAt INTEGER NOT NULL,
+      recurrence TEXT NOT NULL DEFAULT 'none',
+      recurrenceEndDate INTEGER,
+      recurrenceExceptions TEXT
     );
     
     CREATE TABLE IF NOT EXISTS financial_notes (
@@ -977,6 +980,22 @@ if (!gratitudeHasReflection) {
       }
     }
     
+    const expenseRecurrenceColumns: { name: string; ddl: string }[] = [
+      { name: 'recurrence', ddl: "ALTER TABLE financial_expenses ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'none'" },
+      { name: 'recurrenceEndDate', ddl: 'ALTER TABLE financial_expenses ADD COLUMN recurrenceEndDate INTEGER' },
+      { name: 'recurrenceExceptions', ddl: 'ALTER TABLE financial_expenses ADD COLUMN recurrenceExceptions TEXT' },
+    ];
+    for (const column of expenseRecurrenceColumns) {
+      if (await checkColumn('financial_expenses', column.name)) continue;
+      console.log(`[Database] Adding ${column.name} column to financial_expenses`);
+      try {
+        await database.execAsync(column.ddl);
+        console.log(`[Database] Successfully added ${column.name} column to financial_expenses`);
+      } catch (e) {
+        console.log(`[Database] financial_expenses ${column.name} column may already exist:`, e);
+      }
+    }
+
     const nutritionProfileHasManualMacros = await checkColumn('user_nutrition_profiles', 'manualMacros');
     if (!nutritionProfileHasManualMacros) {
       console.log('[Database] Adding manualMacros column to user_nutrition_profiles');
@@ -1376,15 +1395,53 @@ export const financialExpenseDb = {
   async getAll(): Promise<FinancialExpense[]> {
     const database = await ensureDatabase();
     const userId = getCurrentUserId() ?? 'guest';
-    return database.getAllAsync<FinancialExpense>('SELECT * FROM financial_expenses WHERE userId = ? ORDER BY expenseDate DESC', [userId]);
+    const rows = await database.getAllAsync<any>('SELECT * FROM financial_expenses WHERE userId = ? ORDER BY expenseDate DESC', [userId]);
+    return rows.map((row) => ({
+      ...row,
+      recurrence: row.recurrence ?? 'none',
+      recurrenceEndDate: row.recurrenceEndDate ?? null,
+      recurrenceExceptions: safeJsonParse<string[]>(row.recurrenceExceptions, []),
+    }));
   },
   
   async create(expense: FinancialExpense): Promise<void> {
     const database = await ensureDatabase();
     const userId = getCurrentUserId() ?? 'guest';
     await database.runAsync(
-      'INSERT INTO financial_expenses (id, userId, expenseName, expenseAmount, expenseCategory, expenseDate, notes, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [expense.id, userId, expense.expenseName, expense.expenseAmount, expense.expenseCategory, expense.expenseDate, expense.notes, expense.createdAt]
+      'INSERT INTO financial_expenses (id, userId, expenseName, expenseAmount, expenseCategory, expenseDate, notes, createdAt, recurrence, recurrenceEndDate, recurrenceExceptions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        expense.id,
+        userId,
+        expense.expenseName,
+        expense.expenseAmount,
+        expense.expenseCategory,
+        expense.expenseDate,
+        expense.notes,
+        expense.createdAt,
+        expense.recurrence ?? 'none',
+        expense.recurrenceEndDate ?? null,
+        expense.recurrenceExceptions?.length ? JSON.stringify(expense.recurrenceExceptions) : null,
+      ]
+    );
+  },
+  
+  async update(expense: FinancialExpense): Promise<void> {
+    const database = await ensureDatabase();
+    const userId = getCurrentUserId() ?? 'guest';
+    await database.runAsync(
+      'UPDATE financial_expenses SET expenseName = ?, expenseAmount = ?, expenseCategory = ?, expenseDate = ?, notes = ?, recurrence = ?, recurrenceEndDate = ?, recurrenceExceptions = ? WHERE id = ? AND userId = ?',
+      [
+        expense.expenseName,
+        expense.expenseAmount,
+        expense.expenseCategory,
+        expense.expenseDate,
+        expense.notes,
+        expense.recurrence ?? 'none',
+        expense.recurrenceEndDate ?? null,
+        expense.recurrenceExceptions?.length ? JSON.stringify(expense.recurrenceExceptions) : null,
+        expense.id,
+        userId,
+      ]
     );
   },
   

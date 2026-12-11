@@ -15,6 +15,7 @@ import {
   User,
   Zap,
   Calendar,
+  Image as ImageIcon,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Defs, LinearGradient as SvgGradient, Stop } from 'react-native-svg';
@@ -490,6 +491,14 @@ export default function CalorieTrackerScreen() {
           <Plus size={24} color="#fff" />
         </TouchableOpacity>
         <TouchableOpacity
+          style={[styles.fabSecondary, styles.fabPhoto]}
+          onPress={() => router.push('/calorie/photo' as any)}
+          activeOpacity={0.85}
+          accessibilityLabel="Estimate a meal from a photo"
+        >
+          <ImageIcon size={22} color="#fff" />
+        </TouchableOpacity>
+        <TouchableOpacity
           style={styles.fabPrimary}
           onPress={() => router.push('/calorie/scan' as any)}
           activeOpacity={0.85}
@@ -907,6 +916,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 12,
     elevation: 8,
+  },
+  fabPhoto: {
+    backgroundColor: '#8b5cf6',
+    shadowColor: '#8b5cf6',
   },
   fabPrimary: {
     flexDirection: 'row',

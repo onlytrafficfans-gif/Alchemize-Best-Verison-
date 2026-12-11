@@ -20,6 +20,25 @@ const BASE_URL = (process.env.AI_BASE_URL || 'https://api.openai.com/v1').replac
 const MODEL = process.env.AI_MODEL || 'gpt-4o-mini';
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 
+/**
+ * Simple per-IP rate limit so the public endpoint cannot be used to burn the
+ * provider quota. Kept in memory: one proxy process, no extra dependency.
+ */
+const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+const RATE_LIMIT_MAX = 30;
+const rateLimitHits = new Map();
+
+function isRateLimited(ip) {
+  const now = Date.now();
+  const entry = rateLimitHits.get(ip);
+  if (!entry || now - entry.start > RATE_LIMIT_WINDOW_MS) {
+    rateLimitHits.set(ip, { start: now, count: 1 });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > RATE_LIMIT_MAX;
+}
+
 function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization');
@@ -101,6 +120,13 @@ async function handleObject(req, res) {
     return;
   }
 
+  const clientIp =
+    (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+  if (isRateLimited(clientIp)) {
+    sendJson(res, 429, { error: 'Too many AI requests. Please try again in a few minutes.' });
+    return;
+  }
+
   let payload;
   try {
     payload = JSON.parse(await readBody(req));
@@ -128,6 +154,8 @@ async function handleObject(req, res) {
         response_format: { type: 'json_object' },
         temperature: 0.2,
       }),
+      // Never hold a request open longer than the client is willing to wait.
+      signal: AbortSignal.timeout(30_000),
     });
   } catch (error) {
     console.error('[AI] Provider request failed:', error);

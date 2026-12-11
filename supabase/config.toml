@@ -1,0 +1,12 @@
+# Edge function settings. JWT verification stays ON for user-facing functions; Apple's webhook and the cron call are
+# authenticated by signature / shared secret instead of a Supabase JWT.
+[functions.ai-scan]
+verify_jwt = true
+[functions.iap-verify]
+verify_jwt = true
+[functions.admin-api]
+verify_jwt = true
+[functions.apple-notifications]
+verify_jwt = false
+[functions.maintenance]
+verify_jwt = false

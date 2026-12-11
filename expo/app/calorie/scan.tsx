@@ -17,6 +17,7 @@ import {
   ChevronDown,
   Info,
   ShieldCheck,
+  Image as ImageIcon,
 } from 'lucide-react-native';
 import { foodLogsDb, appointmentsDb } from '@/lib/db';
 import { sendFoodLogToAppleHealth } from '@/lib/healthkit';
@@ -403,6 +404,14 @@ export default function FoodBarcodeScannerScreen() {
         </View>
 
         <View style={[styles.cameraControls, { paddingBottom: insets.bottom + 32 }]}>
+          <TouchableOpacity
+            style={styles.photoSwitchBtn}
+            onPress={() => router.push('/calorie/photo' as any)}
+            activeOpacity={0.85}
+          >
+            <ImageIcon size={18} color="#fff" />
+            <Text style={styles.photoSwitchText}>Estimate From Photo</Text>
+          </TouchableOpacity>
           <View style={styles.scanningIndicator}>
             <ActivityIndicator size="small" color="#fff" />
             <Text style={styles.controlLabel}>Scanning</Text>
@@ -666,10 +675,24 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   cameraControls: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
+    gap: 16,
+  },
+  photoSwitchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderRadius: 24,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
+  photoSwitchText: {
+    fontSize: 14,
+    fontWeight: '600' as const,
+    color: '#fff',
   },
   scanningIndicator: {
     alignItems: 'center',

@@ -4,6 +4,7 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 
 const checks = [
+  ['node', ['--experimental-strip-types', 'scripts/regression-check.mjs']],
   ['node', ['scripts/route-manifest-check.js']],
   ['node', ['scripts/validate-handoff.js']],
   ['node', ['scripts/handoff-readiness-check.js']],

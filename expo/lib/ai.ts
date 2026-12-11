@@ -1,109 +1,121 @@
+import * as Crypto from 'expo-crypto';
 import { z } from 'zod';
 
+import { getSupabase } from '@/lib/supabase';
+
 /**
- * Client for this app's own AI service (see backend/ai/server.mjs).
+ * Structured AI adapter for Alchemize.
  *
- * The model provider key lives only in the backend service, so it never ships in
- * the Expo bundle. Set EXPO_PUBLIC_AI_API_URL to that service's URL.
+ * Every AI request goes through the authenticated `ai-scan` Supabase Edge Function. The server verifies the user,
+ * reserves a credit, calls OpenAI with a server-side key, settles the credit and returns the structured result.
+ * No provider key and no balance logic lives in the app bundle.
  */
+export type AiFeature = 'food_photo' | 'meal_text' | 'workout_estimate';
 
-export type AiMessageContentPart =
-  | { type: 'text'; text: string }
-  | { type: 'image'; image: string };
-
-export interface AiMessage {
-  role: 'user' | 'assistant' | 'system';
-  content: string | AiMessageContentPart[];
+export interface AiWallet {
+  plan_id: string;
+  plan_name: string;
+  status: string;
+  available: number;
+  subscription_credits: number;
+  purchased_credits: number;
+  promo_credits: number;
+  reserved_credits: number;
+  total_consumed: number;
+  monthly_allowance: number;
+  current_period_start: string | null;
+  current_period_end: string | null;
+  next_renewal_date: string | null;
+  auto_renew: boolean;
+  disabled: boolean;
 }
 
-const REQUEST_TIMEOUT_MS = 30_000;
-const RETRY_DELAY_MS = 800;
+export type AiErrorCode =
+  | 'insufficient_credits'
+  | 'rate_limited'
+  | 'daily_limit'
+  | 'too_many_in_flight'
+  | 'account_disabled'
+  | 'scanner_disabled'
+  | 'budget_exhausted'
+  | 'not_authenticated'
+  | 'image_too_large'
+  | 'network'
+  | 'invalid_response'
+  | 'unavailable'
+  | 'unknown';
 
-class AiRequestError extends Error {
-  readonly retryable: boolean;
-
-  constructor(message: string, retryable: boolean) {
+export class AiCreditError extends Error {
+  readonly code: AiErrorCode;
+  readonly wallet: AiWallet | null;
+  constructor(code: AiErrorCode, message: string, wallet: AiWallet | null = null) {
     super(message);
-    this.name = 'AiRequestError';
-    this.retryable = retryable;
+    this.name = 'AiCreditError';
+    this.code = code;
+    this.wallet = wallet;
+  }
+  /** True when the right next step is to send the user to the subscription / top-up screen. */
+  get needsCredits() {
+    return this.code === 'insufficient_credits';
   }
 }
 
-const getAiBaseUrl = () => (process.env.EXPO_PUBLIC_AI_API_URL || '').replace(/\/+$/, '');
+const KNOWN: AiErrorCode[] = [
+  'insufficient_credits', 'rate_limited', 'daily_limit', 'too_many_in_flight', 'account_disabled',
+  'scanner_disabled', 'budget_exhausted', 'image_too_large',
+];
 
-export function isAiConfigured(): boolean {
-  return Boolean(getAiBaseUrl());
-}
+type Messages = { role: 'user' | 'assistant'; content: string | Array<{ type: 'text'; text: string } | { type: 'image'; image: string }> }[];
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function postObject(baseUrl: string, body: string): Promise<unknown> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(`${baseUrl}/api/ai/object`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-      signal: controller.signal,
-    });
-
-    if (!response.ok) {
-      let message = `AI request failed (${response.status})`;
-      try {
-        const errorBody = await response.json();
-        if (errorBody?.error) message = errorBody.error;
-      } catch {
-        // Keep the status-based message when the body is not JSON.
-      }
-      // Timeouts, rate limits and provider outages are worth one more attempt.
-      throw new AiRequestError(message, response.status === 429 || response.status >= 500);
-    }
-
-    return await response.json();
-  } catch (error) {
-    if (error instanceof AiRequestError) throw error;
-    if ((error as { name?: string })?.name === 'AbortError') {
-      throw new AiRequestError('The AI request timed out. Please try again.', true);
-    }
-    throw new AiRequestError('Could not reach the AI service. Check your connection and try again.', true);
-  } finally {
-    clearTimeout(timeout);
-  }
+function endpoint() {
+  const base = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  if (!base) throw new AiCreditError('unavailable', 'AI is not configured in this build.');
+  return `${base.replace(/\/+$/, '')}/functions/v1/ai-scan`;
 }
 
 export async function generateObject<T extends z.ZodType>({
   messages,
   schema,
+  feature,
 }: {
-  messages: AiMessage[];
+  messages: Messages;
   schema: T;
+  feature: AiFeature;
 }): Promise<z.infer<T>> {
-  const baseUrl = getAiBaseUrl();
-  if (!baseUrl) {
-    throw new Error('AI service is not configured. Add EXPO_PUBLIC_AI_API_URL to the build.');
-  }
+  const supabase = getSupabase();
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new AiCreditError('not_authenticated', 'Please sign in to use AI features.');
 
-  const body = JSON.stringify({ messages, schema: z.toJSONSchema(schema) });
+  const jsonSchema = z.toJSONSchema(schema) as Record<string, unknown>;
+  // One idempotency key per user action. A network retry reuses it, so a lost response can never charge twice.
+  const idempotency_key = Crypto.randomUUID();
+  const body = JSON.stringify({ feature, idempotency_key, schema: jsonSchema, messages });
 
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 2 && !res; attempt++) {
     try {
-      const payload = (await postObject(baseUrl, body)) as { object?: unknown };
-      try {
-        return schema.parse(payload?.object);
-      } catch {
-        // A malformed model answer is worth one fresh attempt.
-        throw new AiRequestError('The AI returned an unexpected answer. Please try again.', true);
-      }
-    } catch (error) {
-      lastError = error;
-      const retryable = error instanceof AiRequestError && error.retryable;
-      if (!retryable || attempt === 1) break;
-      await wait(RETRY_DELAY_MS);
+      res = await fetch(endpoint(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          apikey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '',
+        },
+        body,
+      });
+    } catch {
+      if (attempt === 1) throw new AiCreditError('network', 'Network error. Check your connection and try again.');
     }
   }
+  if (!res) throw new AiCreditError('network', 'Network error. Check your connection and try again.');
 
-  throw lastError instanceof Error ? lastError : new Error('AI request failed');
+  const payload: any = await res.json().catch(() => null);
+  if (!res.ok) {
+    const code: AiErrorCode = KNOWN.includes(payload?.code) ? payload.code : res.status === 401 ? 'not_authenticated' : res.status >= 500 ? 'unavailable' : 'unknown';
+    throw new AiCreditError(code, payload?.error ?? 'AI request failed.', payload?.wallet ?? null);
+  }
+  const parsed = schema.safeParse(payload?.object);
+  if (!parsed.success) throw new AiCreditError('invalid_response', 'The AI returned an unexpected result. No credit was used.');
+  return parsed.data;
 }

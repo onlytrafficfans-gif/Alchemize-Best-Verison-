@@ -21,7 +21,14 @@ import {
 } from 'lucide-react-native';
 import { financialIncomeDb, financialExpenseDb, financialNoteDb } from '@/lib/db/finance';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { FinancialIncome, FinancialExpense, FinancialNote } from '@/types';
+import {
+  RECURRENCE_OPTIONS,
+  dateKey,
+  expandExpenseOccurrences,
+  isRecurring,
+  type ExpenseOccurrence,
+} from '@/lib/recurrence';
+import type { FinancialIncome, FinancialExpense, FinancialNote, ExpenseRecurrence } from '@/types';
 const NOTEPAD_KEY = '@alchemize_financial_notepad';
 
 type FilterPeriod = 'monthly' | 'quarterly' | 'yearly';
@@ -55,6 +62,19 @@ function getMonthDays(year: number, month: number): { day: number; date: Date }[
     days.push({ day: d, date: new Date(year, month, d) });
   }
   return days;
+}
+
+function parseDateInput(value: string, fallback: number): number {
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value.trim());
+  if (!match) return fallback;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(date.getTime()) ? fallback : date.getTime();
+}
+
+function parseOptionalDateInput(value: string): number | null {
+  if (!value.trim()) return null;
+  const parsed = parseDateInput(value, NaN);
+  return Number.isNaN(parsed) ? null : parsed;
 }
 
 function getFirstDayOfWeek(year: number, month: number): number {
@@ -191,6 +211,11 @@ export default function FinancialTrackerScreen() {
   const [formAmount, setFormAmount] = useState('');
   const [formCategory, setFormCategory] = useState('salary');
   const [formNote, setFormNote] = useState('');
+  const [formStartDate, setFormStartDate] = useState('');
+  const [formRecurrence, setFormRecurrence] = useState<ExpenseRecurrence>('none');
+  const [formEndDate, setFormEndDate] = useState('');
+  const [editingExpense, setEditingExpense] = useState<FinancialExpense | null>(null);
+  const [editingOccurrenceDate, setEditingOccurrenceDate] = useState<number | null>(null);
 
   const { data: incomeData = [] } = useQuery({
     queryKey: ['financial-income'],
@@ -244,14 +269,19 @@ export default function FinancialTrackerScreen() {
     [incomeData, periodRange]
   );
 
-  const filteredExpenses = useMemo(
-    () => expenseData.filter((e) => e.expenseDate >= periodRange.start && e.expenseDate <= periodRange.end),
+  // Recurring expenses are stored once and expanded for the period being shown,
+  // so a monthly bill appears in every month without extra database rows.
+  const periodExpenseOccurrences = useMemo(
+    () => expandExpenseOccurrences(expenseData, periodRange.start, periodRange.end),
     [expenseData, periodRange]
   );
 
   const grossIncome = useMemo(() => filteredIncome.reduce((s, i) => s + i.incomeGross, 0), [filteredIncome]);
   const netIncome = useMemo(() => filteredIncome.reduce((s, i) => s + i.incomeNet, 0), [filteredIncome]);
-  const totalExpenses = useMemo(() => filteredExpenses.reduce((s, e) => s + e.expenseAmount, 0), [filteredExpenses]);
+  const totalExpenses = useMemo(
+    () => periodExpenseOccurrences.reduce((s, occurrence) => s + occurrence.expense.expenseAmount, 0),
+    [periodExpenseOccurrences]
+  );
   const moneyLeftOver = netIncome - totalExpenses;
 
   const incomeHighlightDays = useMemo(() => {
@@ -265,20 +295,27 @@ export default function FinancialTrackerScreen() {
     return s;
   }, [incomeData, incomeCalYear, incomeCalMonth]);
 
-  const expenseHighlightDays = useMemo(() => {
-    const s = new Set<number>();
-    expenseData.forEach((e) => {
-      const d = new Date(e.expenseDate);
-      if (d.getFullYear() === expenseCalYear && d.getMonth() === expenseCalMonth) {
-        s.add(d.getDate());
-      }
-    });
-    return s;
+  const expenseOccurrencesByDay = useMemo(() => {
+    const monthStart = new Date(expenseCalYear, expenseCalMonth, 1).getTime();
+    const monthEnd = new Date(expenseCalYear, expenseCalMonth + 1, 0, 23, 59, 59, 999).getTime();
+    const map = new Map<number, ExpenseOccurrence[]>();
+    for (const occurrence of expandExpenseOccurrences(expenseData, monthStart, monthEnd)) {
+      const day = new Date(occurrence.date).getDate();
+      const list = map.get(day) ?? [];
+      list.push(occurrence);
+      map.set(day, list);
+    }
+    return map;
   }, [expenseData, expenseCalYear, expenseCalMonth]);
 
+  const expenseHighlightDays = useMemo(
+    () => new Set<number>(expenseOccurrencesByDay.keys()),
+    [expenseOccurrencesByDay]
+  );
+
   const recentExpenses = useMemo(
-    () => [...filteredExpenses].sort((a, b) => b.expenseDate - a.expenseDate).slice(0, 10),
-    [filteredExpenses]
+    () => [...periodExpenseOccurrences].sort((a, b) => b.date - a.date).slice(0, 10),
+    [periodExpenseOccurrences]
   );
 
   const handleIncomeMonthChange = useCallback(
@@ -309,10 +346,29 @@ export default function FinancialTrackerScreen() {
 
   const openAddModal = useCallback((type: 'income' | 'expense') => {
     setAddModalType(type);
+    setEditingExpense(null);
+    setEditingOccurrenceDate(null);
     setFormTitle('');
     setFormAmount('');
     setFormCategory(type === 'income' ? 'salary' : 'bills');
     setFormNote('');
+    setFormStartDate('');
+    setFormRecurrence('none');
+    setFormEndDate('');
+    setAddModalVisible(true);
+  }, []);
+
+  const openEditExpense = useCallback((expense: FinancialExpense, occurrenceDate?: number) => {
+    setAddModalType('expense');
+    setEditingExpense(expense);
+    setEditingOccurrenceDate(occurrenceDate ?? null);
+    setFormTitle(expense.expenseName);
+    setFormAmount(String(expense.expenseAmount));
+    setFormCategory(expense.expenseCategory);
+    setFormNote(expense.notes ?? '');
+    setFormStartDate(dateKey(new Date(expense.expenseDate)));
+    setFormRecurrence(expense.recurrence ?? 'none');
+    setFormEndDate(expense.recurrenceEndDate ? dateKey(new Date(expense.recurrenceEndDate)) : '');
     setAddModalVisible(true);
   }, []);
 
@@ -338,11 +394,28 @@ export default function FinancialTrackerScreen() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['financial-expenses'] });
       setAddModalVisible(false);
+      setEditingExpense(null);
       Alert.alert('Success', 'Expense added!');
     },
     onError: (err) => {
       console.error('[Financial] Error adding expense:', err);
       Alert.alert('Error', 'Failed to add expense.');
+    },
+  });
+
+  const updateExpenseMutation = useMutation({
+    mutationFn: async (expense: FinancialExpense) => {
+      return financialExpenseDb.update(expense);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['financial-expenses'] });
+      setAddModalVisible(false);
+      setEditingExpense(null);
+      Alert.alert('Saved', 'Expense updated.');
+    },
+    onError: (err) => {
+      console.error('[Financial] Error updating expense:', err);
+      Alert.alert('Error', 'Failed to update expense.');
     },
   });
 
@@ -372,18 +445,39 @@ export default function FinancialTrackerScreen() {
       };
       addIncomeMutation.mutate(income);
     } else {
+      const startDate = parseDateInput(formStartDate, now);
       const expense: FinancialExpense = {
-        id: `exp_${now}_${Math.random().toString(36).slice(2, 8)}`,
+        id: editingExpense?.id ?? `exp_${now}_${Math.random().toString(36).slice(2, 8)}`,
         expenseName: formTitle.trim(),
         expenseAmount: amount,
         expenseCategory: formCategory as FinancialExpense['expenseCategory'],
-        expenseDate: now,
+        expenseDate: startDate,
         notes: formNote.trim(),
-        createdAt: now,
+        createdAt: editingExpense?.createdAt ?? now,
+        recurrence: formRecurrence,
+        recurrenceEndDate: formRecurrence === 'none' ? null : parseOptionalDateInput(formEndDate),
+        recurrenceExceptions: editingExpense?.recurrenceExceptions ?? [],
       };
-      addExpenseMutation.mutate(expense);
+      if (editingExpense) {
+        updateExpenseMutation.mutate(expense);
+      } else {
+        addExpenseMutation.mutate(expense);
+      }
     }
-  }, [formTitle, formAmount, formCategory, formNote, addModalType, addIncomeMutation, addExpenseMutation]);
+  }, [
+    formTitle,
+    formAmount,
+    formCategory,
+    formNote,
+    formStartDate,
+    formRecurrence,
+    formEndDate,
+    editingExpense,
+    addModalType,
+    addIncomeMutation,
+    addExpenseMutation,
+    updateExpenseMutation,
+  ]);
 
   const saveNotesMutation = useMutation({
     mutationFn: async (note: FinancialNote) => {
@@ -429,6 +523,33 @@ export default function FinancialTrackerScreen() {
       void queryClient.invalidateQueries({ queryKey: ['financial-expenses'] });
     },
   });
+
+  /** Removes a single date from a recurring series without touching the rest. */
+  const skipOccurrence = useCallback(
+    (expense: FinancialExpense, date: number) => {
+      updateExpenseMutation.mutate({
+        ...expense,
+        recurrenceExceptions: [...(expense.recurrenceExceptions ?? []), dateKey(new Date(date))],
+      });
+      setAddModalVisible(false);
+      setEditingExpense(null);
+      setEditingOccurrenceDate(null);
+    },
+    [updateExpenseMutation]
+  );
+
+  /** Ends the series the day before this occurrence (deletes the future). */
+  const endSeriesAt = useCallback(
+    (expense: FinancialExpense, date: number) => {
+      const previousDay = new Date(date);
+      previousDay.setDate(previousDay.getDate() - 1);
+      updateExpenseMutation.mutate({ ...expense, recurrenceEndDate: previousDay.getTime() });
+      setAddModalVisible(false);
+      setEditingExpense(null);
+      setEditingOccurrenceDate(null);
+    },
+    [updateExpenseMutation]
+  );
 
   const incomeCategories = ['salary', 'freelance', 'business', 'investment', 'bonus', 'other'];
   const expenseCategories = ['bills', 'business', 'personal', 'food', 'transport', 'entertainment', 'shopping', 'health', 'education', 'other'];
@@ -578,31 +699,41 @@ export default function FinancialTrackerScreen() {
               <Text style={styles.dayDetailTitle}>
                 Expenses on {new Date(expenseCalYear, expenseCalMonth, selectedExpenseDay).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
               </Text>
-              {expenseData
-                .filter((e) => {
-                  const d = new Date(e.expenseDate);
-                  return d.getFullYear() === expenseCalYear && d.getMonth() === expenseCalMonth && d.getDate() === selectedExpenseDay;
-                })
-                .map((e) => (
-                  <View key={e.id} style={styles.dayDetailItem}>
-                    <View style={styles.dayDetailLeft}>
-                      <Text style={styles.dayDetailItemTitle}>{e.expenseName}</Text>
-                      <Text style={[styles.dayDetailItemAmount, styles.redText]}>{formatCurrency(e.expenseAmount)}</Text>
-                    </View>
-                    <TouchableOpacity onPress={() => {
+              {(expenseOccurrencesByDay.get(selectedExpenseDay) ?? []).map((occurrence) => (
+                <TouchableOpacity
+                  key={`${occurrence.expense.id}-${occurrence.date}`}
+                  style={styles.dayDetailItem}
+                  onPress={() => openEditExpense(occurrence.expense, occurrence.date)}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.dayDetailLeft}>
+                    <Text style={styles.dayDetailItemTitle}>{occurrence.expense.expenseName}</Text>
+                    <Text style={[styles.dayDetailItemAmount, styles.redText]}>
+                      {formatCurrency(occurrence.expense.expenseAmount)}
+                    </Text>
+                    {isRecurring(occurrence.expense) && (
+                      <Text style={styles.recurringTag}>
+                        {RECURRENCE_OPTIONS.find((option) => option.value === occurrence.expense.recurrence)?.label ?? 'Recurring'}
+                      </Text>
+                    )}
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => {
                       Alert.alert('Delete Expense', 'Are you sure?', [
                         { text: 'Cancel', style: 'cancel' },
-                        { text: 'Delete', style: 'destructive', onPress: () => deleteExpenseMutation.mutate(e.id) },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: () => deleteExpenseMutation.mutate(occurrence.expense.id),
+                        },
                       ]);
-                    }}>
-                      <Trash2 size={16} color="#EF4444" />
-                    </TouchableOpacity>
-                  </View>
-                ))}
-              {expenseData.filter((e) => {
-                const d = new Date(e.expenseDate);
-                return d.getFullYear() === expenseCalYear && d.getMonth() === expenseCalMonth && d.getDate() === selectedExpenseDay;
-              }).length === 0 && (
+                    }}
+                  >
+                    <Trash2 size={16} color="#EF4444" />
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              ))}
+              {(expenseOccurrencesByDay.get(selectedExpenseDay) ?? []).length === 0 && (
                 <Text style={styles.emptyDayText}>No expenses on this day</Text>
               )}
             </View>
@@ -617,19 +748,32 @@ export default function FinancialTrackerScreen() {
             {recentExpenses.length === 0 ? (
               <Text style={styles.emptyText}>No expenses for this period</Text>
             ) : (
-              recentExpenses.map((e) => (
-                <View key={e.id} style={styles.expenseRow}>
+              recentExpenses.map((occurrence) => (
+                <TouchableOpacity
+                  key={`${occurrence.expense.id}-${occurrence.date}`}
+                  style={styles.expenseRow}
+                  onPress={() => openEditExpense(occurrence.expense, occurrence.date)}
+                  activeOpacity={0.7}
+                >
                   <View style={styles.expenseLeft}>
-                    <Text style={styles.expenseName}>{e.expenseName}</Text>
-                    <Text style={styles.expenseCategory}>{e.expenseCategory}</Text>
-                  </View>
-                  <View style={styles.expenseRight}>
-                    <Text style={[styles.expenseAmount, styles.redText]}>{formatCurrency(e.expenseAmount)}</Text>
-                    <Text style={styles.expenseDate}>
-                      {new Date(e.expenseDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                    <Text style={styles.expenseName}>{occurrence.expense.expenseName}</Text>
+                    <Text style={styles.expenseCategory}>
+                      {occurrence.expense.expenseCategory}
+                      {isRecurring(occurrence.expense)
+                        ? ` · ${RECURRENCE_OPTIONS.find((option) => option.value === occurrence.expense.recurrence)?.label ?? 'Recurring'}`
+                        : ''}
                     </Text>
                   </View>
-                </View>
+                  <View style={styles.expenseRight}>
+                    <Text style={[styles.expenseAmount, styles.redText]}>
+                      {formatCurrency(occurrence.expense.expenseAmount)}
+                    </Text>
+                    <Text style={styles.expenseDate}>
+                      {new Date(occurrence.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      {occurrence.projected ? ' · Scheduled' : ''}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
               ))
             )}
           </View>
@@ -761,7 +905,11 @@ export default function FinancialTrackerScreen() {
           <Pressable style={styles.modalContent} onPress={(e) => e.stopPropagation()}>
               <View style={styles.modalHandle} />
               <Text style={styles.modalTitle}>
-                {addModalType === 'income' ? 'Add Income' : 'Add Expense'}
+                {editingExpense
+                  ? 'Edit Expense'
+                  : addModalType === 'income'
+                    ? 'Add Income'
+                    : 'Add Expense'}
               </Text>
 
               <ScrollView
@@ -819,21 +967,93 @@ export default function FinancialTrackerScreen() {
                   textAlignVertical="top"
                 />
 
+                {addModalType === 'expense' && (
+                  <>
+                    <Text style={styles.modalLabel}>Start Date (YYYY-MM-DD)</Text>
+                    <TextInput
+                      style={styles.modalInput}
+                      value={formStartDate}
+                      onChangeText={setFormStartDate}
+                      placeholder={dateKey(new Date())}
+                      placeholderTextColor="rgba(255,255,255,0.35)"
+                    />
+
+                    <Text style={styles.modalLabel}>Repeat</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoryScroll}>
+                      {RECURRENCE_OPTIONS.map((option) => (
+                        <TouchableOpacity
+                          key={option.value}
+                          style={[styles.categoryChip, formRecurrence === option.value && styles.categoryChipActive]}
+                          onPress={() => setFormRecurrence(option.value)}
+                          testID={`recurrence-${option.value}`}
+                        >
+                          <Text
+                            style={[
+                              styles.categoryChipText,
+                              formRecurrence === option.value && styles.categoryChipTextActive,
+                            ]}
+                          >
+                            {option.label}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+
+                    {formRecurrence !== 'none' && (
+                      <>
+                        <Text style={styles.modalLabel}>End Date (optional, YYYY-MM-DD)</Text>
+                        <TextInput
+                          style={styles.modalInput}
+                          value={formEndDate}
+                          onChangeText={setFormEndDate}
+                          placeholder="Leave blank to repeat indefinitely"
+                          placeholderTextColor="rgba(255,255,255,0.35)"
+                        />
+                      </>
+                    )}
+
+                    {editingExpense && editingOccurrenceDate !== null && isRecurring(editingExpense) && (
+                      <View style={styles.recurringActions}>
+                        <TouchableOpacity
+                          style={styles.recurringActionBtn}
+                          onPress={() => skipOccurrence(editingExpense, editingOccurrenceDate)}
+                        >
+                          <Text style={styles.recurringActionText}>Skip This Occurrence</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.recurringActionBtn}
+                          onPress={() => endSeriesAt(editingExpense, editingOccurrenceDate)}
+                        >
+                          <Text style={styles.recurringActionText}>End Series After This</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </>
+                )}
+
                 <TouchableOpacity
                   style={[
                     styles.submitBtn,
                     addModalType === 'income' ? styles.submitBtnIncome : styles.submitBtnExpense,
                   ]}
                   onPress={handleAddSubmit}
-                  disabled={addIncomeMutation.isPending || addExpenseMutation.isPending}
+                  disabled={
+                    addIncomeMutation.isPending ||
+                    addExpenseMutation.isPending ||
+                    updateExpenseMutation.isPending
+                  }
                   activeOpacity={0.8}
                 >
                   <Text style={styles.submitBtnText}>
-                    {(addIncomeMutation.isPending || addExpenseMutation.isPending)
+                    {addIncomeMutation.isPending ||
+                    addExpenseMutation.isPending ||
+                    updateExpenseMutation.isPending
                       ? 'Saving...'
-                      : addModalType === 'income'
-                      ? 'Add Income'
-                      : 'Add Expense'}
+                      : editingExpense
+                        ? 'Save Changes'
+                        : addModalType === 'income'
+                          ? 'Add Income'
+                          : 'Add Expense'}
                   </Text>
                 </TouchableOpacity>
               </ScrollView>
@@ -1119,6 +1339,12 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700' as const,
     marginTop: 2,
+  },
+  recurringTag: {
+    fontSize: 11,
+    color: '#a78bfa',
+    marginTop: 2,
+    fontWeight: '600' as const,
   },
   emptyDayText: {
     fontSize: 13,
@@ -1424,6 +1650,26 @@ const styles = StyleSheet.create({
   categoryChipTextActive: {
     color: '#fff',
     fontWeight: '600' as const,
+  },
+  recurringActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  recurringActionBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: 'rgba(167, 139, 250, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 139, 250, 0.3)',
+    alignItems: 'center',
+  },
+  recurringActionText: {
+    fontSize: 12,
+    fontWeight: '600' as const,
+    color: '#c4b5fd',
+    textAlign: 'center',
   },
   submitBtn: {
     paddingVertical: 16,

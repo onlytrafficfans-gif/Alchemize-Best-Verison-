@@ -156,6 +156,8 @@ function RootLayoutNav() {
       <Stack.Screen name="affirmations/add" options={{ title: "Add Affirmation", presentation: "modal" }} />
       <Stack.Screen name="affirmations/play" options={{ title: "Play Mode", headerShown: false, presentation: "fullScreenModal" }} />
       <Stack.Screen name="settings" options={{ title: "Settings" }} />
+      <Stack.Screen name="subscription" options={{ title: "AI Credits & Plans", headerStyle: { backgroundColor: '#0c0520' }, headerTintColor: '#ffffff' }} />
+      <Stack.Screen name="admin/index" options={{ title: "Admin", headerStyle: { backgroundColor: '#0c0520' }, headerTintColor: '#ffffff' }} />
       <Stack.Screen name="quick-add" options={{ title: "Quick Add", presentation: "modal" }} />
       <Stack.Screen name="appointments/index" options={{ title: "Appointments" }} />
       <Stack.Screen name="appointments/add" options={{ title: "Add Appointment", presentation: "modal" }} />
