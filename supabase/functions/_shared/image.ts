@@ -42,11 +42,11 @@ export function cleanImage(input: string, maxBytes: number): CleanImage {
   if (!/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw new InputError("bad_image", "Image is not valid base64");
   // cheap pre-check before allocating
   if (Math.floor(b64.length * 0.75) > maxBytes * 1.05) throw new InputError("image_too_large", "Image is too large");
-  let buf = Buffer.from(b64, "base64");
+  let buf: Buffer<ArrayBuffer> = Buffer.from(b64, "base64") as Buffer<ArrayBuffer>;
   if (buf.length > maxBytes) throw new InputError("image_too_large", "Image is too large");
   let mime: string;
-  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) { mime = "image/jpeg"; buf = stripJpegMetadata(buf); }
-  else if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) { mime = "image/png"; buf = stripPngMetadata(buf); }
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) { mime = "image/jpeg"; buf = stripJpegMetadata(buf) as Buffer<ArrayBuffer>; }
+  else if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) { mime = "image/png"; buf = stripPngMetadata(buf) as Buffer<ArrayBuffer>; }
   else throw new InputError("bad_image", "Only JPEG and PNG images are supported");
   if (m && m[1] !== mime) throw new InputError("bad_image", "Image type does not match its contents");
   return { dataUrl: `data:${mime};base64,${buf.toString("base64")}`, bytes: buf.length, mime };
