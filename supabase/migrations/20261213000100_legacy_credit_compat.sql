@@ -33,4 +33,14 @@ alter table public.ai_usage_records
   add column if not exists success boolean not null default true,
   add column if not exists latency_ms integer;
 
-alter table public.ai_usage_records alter column feature drop not null;
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'ai_usage_records'
+      and column_name = 'feature'
+  ) then
+    alter table public.ai_usage_records alter column feature drop not null;
+  end if;
+end $$;
