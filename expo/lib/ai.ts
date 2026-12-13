@@ -116,6 +116,6 @@ export async function generateObject<T extends z.ZodType>({
     throw new AiCreditError(code, payload?.error ?? 'AI request failed.', payload?.wallet ?? null);
   }
   const parsed = schema.safeParse(payload?.object);
-  if (!parsed.success) throw new AiCreditError('invalid_response', 'The AI returned an unexpected result. No credit was used.');
+  if (!parsed.success) throw new AiCreditError('invalid_response', 'The AI returned an unexpected result. Check your credit activity before trying again.');
   return parsed.data;
 }

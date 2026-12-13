@@ -1,29 +1,68 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { TouchableOpacity } from '@/components/HapticTouchable';
 import { adminCall } from '@/lib/admin';
+import { useAuth } from '@/contexts/auth-context';
 
 const usd = (n: unknown, d = 2) => `$${Number(n ?? 0).toFixed(d)}`;
+const limitFields = [
+  { key: 'per_user_hourly_limit', label: 'Scans per user / hour', integer: true },
+  { key: 'per_user_daily_limit', label: 'Scans per user / day', integer: true },
+  { key: 'burst_limit_10min', label: 'Scans per user / 10 minutes', integer: true },
+  { key: 'per_user_concurrent', label: 'Concurrent scans per user', integer: true },
+  { key: 'max_concurrent', label: 'Concurrent scans across app', integer: true },
+  { key: 'daily_budget_usd', label: 'Daily AI budget ($)', integer: false },
+  { key: 'monthly_budget_usd', label: 'Monthly AI budget ($)', integer: false },
+] as const;
 
 export default function AdminScreen() {
   const qc = useQueryClient();
-  const who = useQuery({ queryKey: ['admin-who'], queryFn: () => adminCall<{ admin: boolean }>('whoami'), retry: false });
-  const overview = useQuery({ queryKey: ['admin-overview'], queryFn: () => adminCall<any>('overview'), enabled: who.data?.admin === true, refetchInterval: 60_000 });
+  const { user } = useAuth();
+  const who = useQuery({ queryKey: ['admin-who', user?.id], queryFn: () => adminCall<{ admin: boolean }>('whoami'), enabled: !!user, retry: false });
+  const overview = useQuery({ queryKey: ['admin-overview', user?.id], queryFn: () => adminCall<any>('overview'), enabled: who.data?.admin === true, refetchInterval: 60_000 });
   const [search, setSearch] = useState('');
   const [users, setUsers] = useState<any[] | null>(null);
   const [adj, setAdj] = useState<{ id: string; amount: string; reason: string } | null>(null);
+  const [limits, setLimits] = useState<Record<string, string>>({});
+  const [savingLimits, setSavingLimits] = useState(false);
+  const loadedSettings = useRef<string | null>(null);
+  useEffect(() => {
+    const settings = overview.data?.settings;
+    const version = settings ? `${user?.id}:${settings.updated_at}` : null;
+    if (settings && version !== loadedSettings.current) {
+      loadedSettings.current = version;
+      setLimits(Object.fromEntries(limitFields.map(({ key }) => [key, String(settings[key])])));
+    }
+  }, [overview.data?.settings, user?.id]);
 
   const refresh = useCallback(() => qc.invalidateQueries({ queryKey: ['admin-overview'] }), [qc]);
   const find = async () => { try { setUsers(await adminCall('list_users', { search: search.trim() || null })); } catch (e: any) { Alert.alert('Error', e.message); } };
   const toggleScanner = async (enabled: boolean) => {
     try { await adminCall('set_scanner', { enabled, reason: 'Disabled by administrator' }); await refresh(); } catch (e: any) { Alert.alert('Error', e.message); }
   };
+  const saveLimits = async () => {
+    const patch: Record<string, number> = {};
+    for (const field of limitFields) {
+      const raw = limits[field.key]?.trim() ?? '';
+      const value = Number(raw);
+      if (!raw || !Number.isFinite(value) || value < 0 || (field.integer && (!Number.isSafeInteger(value) || value < 1))) {
+        Alert.alert('Check limits', `${field.label} must be ${field.integer ? 'a positive whole number' : 'zero or greater'}.`);
+        return;
+      }
+      patch[field.key] = value;
+    }
+    setSavingLimits(true);
+    try { await adminCall('update_settings', { patch }); await refresh(); Alert.alert('Saved', 'AI limits have been updated.'); }
+    catch (e: any) { Alert.alert('Could not save limits', e.message); }
+    finally { setSavingLimits(false); }
+  };
   const applyAdjust = async () => {
     if (!adj) return;
-    const amount = parseInt(adj.amount, 10);
-    if (!Number.isInteger(amount) || amount === 0 || adj.reason.trim().length < 3) return Alert.alert('Check input', 'Enter a non-zero whole number and a reason.');
+    const raw = adj.amount.trim();
+    const amount = Number(raw);
+    if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(amount) || amount === 0 || adj.reason.trim().length < 3) return Alert.alert('Check input', 'Enter a non-zero whole number and a reason.');
     try { await adminCall('adjust_credits', { user_id: adj.id, amount, reason: adj.reason.trim(), kind: amount > 0 ? 'promo' : 'adjustment' }); setAdj(null); await find(); await refresh(); }
     catch (e: any) { Alert.alert('Error', e.message); }
   };
@@ -33,6 +72,7 @@ export default function AdminScreen() {
   ]);
 
   if (who.isLoading) return <View style={s.center}><ActivityIndicator color="#a78bfa" /></View>;
+  if (who.isError) return <View style={s.center}><Text style={s.dim}>Could not verify admin access. Please try again.</Text><TouchableOpacity style={s.btn} onPress={() => void who.refetch()}><Text style={s.btnT}>Retry</Text></TouchableOpacity></View>;
   if (!who.data?.admin) return <View style={s.center}><Text style={s.dim}>You do not have access to this page.</Text></View>;
   const st = overview.data?.stats;
 
@@ -54,6 +94,15 @@ export default function AdminScreen() {
           <Tile l={`Est. margin (${st.platform_fee_pct_assumed}% fee)`} v={usd(st.est_contribution_margin_month_usd)} />
         </View>
       )}
+
+      <Text style={s.h2}>AI LIMITS & BUDGETS</Text>
+      {overview.isError ? <Text style={s.dim}>Could not load limits. Please try again.</Text> : limitFields.map((field) => (
+        <View key={field.key} style={s.limitRow}>
+          <Text style={s.limitLabel}>{field.label}</Text>
+          <TextInput accessibilityLabel={field.label} style={s.limitInput} keyboardType={field.integer ? 'number-pad' : 'decimal-pad'} value={limits[field.key] ?? ''} onChangeText={(value) => setLimits((previous) => ({ ...previous, [field.key]: value }))} />
+        </View>
+      ))}
+      <TouchableOpacity style={[s.btn, { marginTop: 10 }]} disabled={savingLimits || !overview.data?.settings} onPress={saveLimits}><Text style={s.btnT}>{savingLimits ? 'Saving…' : 'Save limits'}</Text></TouchableOpacity>
 
       <Text style={s.h2}>USERS</Text>
       <View style={s.rowC}>
@@ -102,4 +151,7 @@ const s = StyleSheet.create({
   btn: { backgroundColor: '#7c3aed', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, alignItems: 'center' },
   btnS: { backgroundColor: 'rgba(167,139,250,0.2)', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 }, btnT: { color: '#fff', fontWeight: '700' },
   card: { backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: 14, padding: 12, marginTop: 8 }, cardT: { color: '#fff', fontWeight: '700' },
+  limitRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 8 },
+  limitLabel: { color: '#d1d5db', flex: 1 },
+  limitInput: { width: 100, backgroundColor: 'rgba(255,255,255,0.06)', color: '#fff', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
 });

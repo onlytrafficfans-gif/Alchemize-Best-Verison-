@@ -57,6 +57,7 @@ export default function SubscriptionScreen() {
       {!store.supported ? <Text style={s.notice}>Purchases are available in the iOS app.</Text> : null}
 
       <Text style={s.h}>PLANS</Text>
+      {catalog.isError ? <TouchableOpacity onPress={() => catalog.refetch()}><Text style={s.err}>Could not load plans. Tap to retry.</Text></TouchableOpacity> : null}
       {catalog.isLoading ? <ActivityIndicator color="#a78bfa" /> : (catalog.data?.plans ?? []).map((p) => (
         <View key={p.id} style={[s.card, w?.plan_id === p.id && s.cardActive]}>
           <View style={s.cardTop}>
@@ -88,7 +89,7 @@ export default function SubscriptionScreen() {
       </TouchableOpacity>
 
       <Text style={s.h}>RECENT ACTIVITY</Text>
-      {(history.data ?? []).length === 0 ? <Text style={s.fine}>No activity yet.</Text> : history.data!.map((t) => (
+      {history.isLoading ? <ActivityIndicator color="#a78bfa" /> : history.isError ? <TouchableOpacity onPress={() => history.refetch()}><Text style={s.err}>Could not load activity. Tap to retry.</Text></TouchableOpacity> : (history.data ?? []).length === 0 ? <Text style={s.fine}>No activity yet.</Text> : history.data!.map((t) => (
         <View key={t.id} style={s.tx}>
           <View style={{ flex: 1 }}>
             <Text style={s.txT}>{t.reason ?? t.type}</Text>

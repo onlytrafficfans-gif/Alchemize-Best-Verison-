@@ -102,7 +102,7 @@ export default function SettingsScreen() {
   const router = useRouter();
   const { logout, user } = useAuth();
   const wallet = useWallet(!!user);
-  const isAdmin = useQuery({ queryKey: ['admin-who'], queryFn: () => adminCall<{ admin: boolean }>('whoami'), enabled: !!user, retry: false, staleTime: 10 * 60_000 }).data?.admin === true;
+  const isAdmin = useQuery({ queryKey: ['admin-who', user?.id], queryFn: () => adminCall<{ admin: boolean }>('whoami'), enabled: !!user, retry: false, staleTime: 10 * 60_000 }).data?.admin === true;
   
   const defaultProfile = useMemo(() => getDefaultProfile(user), [user]);
   const [profile, setProfile] = useState<UserProfileData>(defaultProfile);

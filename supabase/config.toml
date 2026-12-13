@@ -2,6 +2,8 @@
 # authenticated by signature / shared secret instead of a Supabase JWT.
 [functions.ai-scan]
 verify_jwt = true
+[functions.alchemize-ai]
+verify_jwt = true
 [functions.iap-verify]
 verify_jwt = true
 [functions.admin-api]

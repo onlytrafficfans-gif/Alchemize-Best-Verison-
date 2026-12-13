@@ -265,6 +265,12 @@ end $$;
 grant select on public.subscription_plans, public.credit_packages to authenticated, anon;
 grant select on public.credit_wallets, public.credit_transactions, public.ai_scan_requests, public.credit_grants to authenticated;
 
+drop policy if exists plans_read on public.subscription_plans;
+drop policy if exists packages_read on public.credit_packages;
+drop policy if exists wallets_read_own on public.credit_wallets;
+drop policy if exists tx_read_own on public.credit_transactions;
+drop policy if exists scans_read_own on public.ai_scan_requests;
+drop policy if exists grants_read_own on public.credit_grants;
 create policy plans_read on public.subscription_plans for select to authenticated, anon using (is_available);
 create policy packages_read on public.credit_packages for select to authenticated, anon using (is_available);
 create policy wallets_read_own on public.credit_wallets for select to authenticated using ((select auth.uid()) = user_id);
@@ -272,10 +278,10 @@ create policy tx_read_own on public.credit_transactions for select to authentica
 create policy scans_read_own on public.ai_scan_requests for select to authenticated using ((select auth.uid()) = user_id);
 create policy grants_read_own on public.credit_grants for select to authenticated using ((select auth.uid()) = user_id);
 
--- ---------------------------------------------------------------- seed (provisional test values, not approved pricing)
+-- ---------------------------------------------------------------- seed (prices are fallback/reporting values; StoreKit supplies the localized charge)
 insert into public.subscription_plans (id, name, price_cents, monthly_credits, one_time_credits, features, rank, apple_product_id) values
   ('free',    'Free',    0,    0,   5, '["5 one-time AI scans"]', 0, null),
-  ('pro',     'Pro',     999,  100, 0, '["100 AI scans per month"]', 1, 'app.repo.alchemize.pro.monthly'),
+  ('pro',     'Pro',     1555, 100, 0, '["100 AI scans per month"]', 1, 'app.repo.alchemize.pro.monthly'),
   ('premium', 'Premium', 1999, 300, 0, '["300 AI scans per month"]', 2, 'app.repo.alchemize.premium.monthly')
 on conflict (id) do nothing;
 

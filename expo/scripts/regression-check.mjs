@@ -13,15 +13,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const { getOccurrenceDates, expandExpenseOccurrences, dateKey } = await import(
-  path.join(ROOT, 'lib/recurrence.ts')
+  pathToFileURL(path.join(ROOT, 'lib/recurrence.ts')).href
 );
 const { parseTime, to24Hour, formatTime12 } = await import(
-  path.join(ROOT, 'lib/time-format.ts')
+  pathToFileURL(path.join(ROOT, 'lib/time-format.ts')).href
 );
 
 let passed = 0;

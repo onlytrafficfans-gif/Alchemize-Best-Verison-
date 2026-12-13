@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { getSupabase } from '@/lib/supabase';
 import type { AiWallet } from '@/lib/ai';
+import { useAuth } from '@/contexts/auth-context';
 
 export interface Plan {
   id: string; name: string; price_cents: number; monthly_credits: number; one_time_credits: number; apple_product_id: string | null;
@@ -19,7 +20,8 @@ export async function fetchWallet(): Promise<AiWallet> {
 }
 
 export function useWallet(enabled = true) {
-  return useQuery({ queryKey: WALLET_KEY, queryFn: fetchWallet, enabled, staleTime: 15_000 });
+  const { user } = useAuth();
+  return useQuery({ queryKey: [...WALLET_KEY, user?.id], queryFn: fetchWallet, enabled: enabled && !!user, staleTime: 15_000 });
 }
 
 export function useCatalog() {
@@ -40,8 +42,10 @@ export function useCatalog() {
 }
 
 export function useCreditHistory(limit = 30) {
+  const { user } = useAuth();
   return useQuery({
-    queryKey: ['ai-credit-history', limit],
+    queryKey: ['ai-credit-history', user?.id, limit],
+    enabled: !!user,
     queryFn: async () => {
       const { data, error } = await getSupabase().from('credit_transactions').select('id, created_at, type, amount, reason')
         .order('created_at', { ascending: false }).limit(limit);
