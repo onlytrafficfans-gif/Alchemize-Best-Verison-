@@ -275,7 +275,7 @@ create policy grants_read_own on public.credit_grants for select to authenticate
 -- ---------------------------------------------------------------- seed (provisional test values, not approved pricing)
 insert into public.subscription_plans (id, name, price_cents, monthly_credits, one_time_credits, features, rank, apple_product_id) values
   ('free',    'Free',    0,    0,   5, '["5 one-time AI scans"]', 0, null),
-  ('pro',     'Pro',     999,  100, 0, '["100 AI scans per month"]', 1, 'app.repo.alchemize.pro.monthly'),
+  ('pro',     'Pro',     1555, 100, 0, '["100 AI scans per month"]', 1, 'app.repo.alchemize.pro.monthly'),
   ('premium', 'Premium', 1999, 300, 0, '["300 AI scans per month"]', 2, 'app.repo.alchemize.premium.monthly')
 on conflict (id) do nothing;
 
