@@ -8,7 +8,7 @@
  * 4. Return the public URL and metadata
  */
 import { Platform } from 'react-native';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { decode as base64Decode } from 'base64-arraybuffer';
 import { getSupabase, getAuthenticatedUserId, logSupabaseOp } from '@/lib/supabase';

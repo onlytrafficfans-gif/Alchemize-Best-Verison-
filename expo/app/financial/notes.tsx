@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, StyleSheet, TextInput, Text, ScrollView, Alert } from 'react-native';
+import { View, StyleSheet, TextInput, Text, ScrollView, Alert, type ScrollViewInstance } from 'react-native';
 import { TouchableOpacity } from '@/components/HapticTouchable';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -11,7 +11,7 @@ export default function FinancialNotesScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const params = useLocalSearchParams();
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
   
   const [loginInfo, setLoginInfo] = useState('');
   const [showLoginInfo, setShowLoginInfo] = useState(false);

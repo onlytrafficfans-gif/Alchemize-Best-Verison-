@@ -13,6 +13,7 @@ import {
   Image,
   Switch,
   Animated,
+  type ScrollViewInstance,
 } from 'react-native';
 import PressableScale from '@/components/PressableScale';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -133,7 +134,7 @@ export default function SettingsScreen() {
   const [supportSending, setSupportSending] = useState<boolean>(false);
   const entranceFade = useRef(new Animated.Value(0)).current;
   const entranceRise = useRef(new Animated.Value(14)).current;
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const { section: linkedSection } = useLocalSearchParams<{ section?: string }>();
   const [appSectionY, setAppSectionY] = useState(0);
   const [appleHealthRowY, setAppleHealthRowY] = useState<number | null>(null);

@@ -1,5 +1,4 @@
-import { Audio } from 'expo-av';
-import { Platform } from 'react-native';
+import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 
 const WORKOUT_COMPLETE_CHIME_URL =
   'https://r2-pub.rork.com/generated-audio/q7fskfcpqy3eg5isjew63/8b94af0e-6724-4ae0-990f-8d7db1338af3.mp3';
@@ -10,18 +9,16 @@ const WORKOUT_COMPLETE_CHIME_URL =
  */
 export async function playCompletionChime(): Promise<void> {
   try {
-    if (Platform.OS !== 'web') {
-      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true });
-    }
-    const { sound } = await Audio.Sound.createAsync(
-      { uri: WORKOUT_COMPLETE_CHIME_URL },
-      { shouldPlay: true, volume: 0.8 }
-    );
-    sound.setOnPlaybackStatusUpdate((status) => {
-      if (status.isLoaded && status.didJustFinish) {
-        void sound.unloadAsync();
+    await setAudioModeAsync({ playsInSilentMode: true });
+    const player = createAudioPlayer(WORKOUT_COMPLETE_CHIME_URL);
+    player.volume = 0.8;
+    const subscription = player.addListener('playbackStatusUpdate', (status) => {
+      if (status.didJustFinish) {
+        subscription.remove();
+        player.remove();
       }
     });
+    player.play();
   } catch (error) {
     console.log('[Sound] Could not play completion chime:', error);
   }

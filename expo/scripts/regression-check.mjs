@@ -186,6 +186,14 @@ test('AI workout estimator uses the credit-metered backend and has a local fallb
   assert.doesNotMatch(read('.env.example'), /EXPO_PUBLIC_AI_API_URL/);
 });
 
+test('deployed ai-scan entrypoint uses the tested metered handler', () => {
+  expectWiring('../supabase/functions/ai-scan/index.ts', [
+    'handleAiScan',
+    'getModelPrice',
+    'getEstCost',
+  ]);
+});
+
 test('AI meal description entry exists in the calorie tracker', () => {
   expectWiring('app/calorie/add.tsx', [
     'Describe Food With AI',

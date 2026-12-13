@@ -352,7 +352,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   backgroundOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(8, 3, 22, 0.55)',
   },
   star: {
