@@ -10,7 +10,7 @@ Admin screen (expo/app/admin) --JWT--> admin-api --> SECURITY DEFINER admin_* fu
 - Balances live only in `credit_wallets` / `credit_grants`; clients have SELECT on their own rows and nothing else. Every mutation is a SECURITY DEFINER function executable only by `service_role` (single exception: read-only `get_my_wallet`).
 - Scan flow (`ai-scan`): authenticate, validate input and image (EXIF/GPS stripped, size and type checked), rate limits, global budget, reserve one credit atomically, call OpenAI (timeout, one controlled retry, key rotation), record real token usage and cost, finalize or release the credit. Idempotency keys make retries and replays free.
 - Credits: spend order promo, then subscription (soonest-expiring first), then purchased. Plan, price, allowance, product ids, features and daily limits are rows in `subscription_plans` / `credit_packages`, editable through admin functions.
-- Provisional catalog: Free 5 one-time scans; Pro $9.99 / 100 per month; Premium $19.99 / 300 per month; packs of 25 / 50 / 100. These are NOT approved prices.
+- Catalog: Free 5 one-time scans; Pro $15.55 / 100 scans per month (owner-confirmed; migration seed is 1555 cents). Premium $19.99 / 300 scans per month and packs of 25 / 50 / 100 remain provisional and are not approved. App Store Connect products and prices still need to be created and verified; the store price controls the amount charged.
 
 ## Deploy (needs owner approval; production database)
 1. `supabase link --project-ref <ref>` then `supabase db push` (migrations `20261209000100` to `...400`; additive only; rollback in `supabase/rollbacks/`).
