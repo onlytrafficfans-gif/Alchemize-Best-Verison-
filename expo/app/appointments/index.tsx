@@ -699,10 +699,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#0f0f1a',
   },
   backgroundContainer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   backgroundOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(15, 15, 26, 0.3)',
   },
   scrollView: {

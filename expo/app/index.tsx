@@ -1,6 +1,6 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { DeviceMotion, DeviceMotionMeasurement } from 'expo-sensors';
-import { View, StyleSheet, Dimensions, ScrollView, Text, Animated, Platform } from 'react-native';
+import { View, StyleSheet, Dimensions, ScrollView, Text, Animated, Platform, type ScrollViewInstance } from 'react-native';
 import { TouchableOpacity } from '@/components/HapticTouchable';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
@@ -120,7 +120,7 @@ const ALL_FEATURE_CARDS: FeatureCard[] = [
 
 export default function HomeScreen() {
   const router = useRouter();
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
   const [currentPage, setCurrentPage] = useState(0);
   const screenWidth = Dimensions.get('window').width;
   const scrollX = useRef(new Animated.Value(0)).current;
@@ -654,7 +654,7 @@ interface OrbitalHomeScreenProps {
 }
 
 function OrbitalHomeScreen({ featureCards, onCardPress, router }: OrbitalHomeScreenProps) {
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   const goToOrbitalPage = useCallback((page: number) => {

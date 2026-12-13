@@ -7,12 +7,6 @@
     "icon": "./assets/images/icon.png",
     "scheme": "rork-app",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
-    "splash": {
-      "image": "./assets/images/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#000101"
-    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "app.repo.alchemize-level-up",
@@ -139,7 +133,20 @@
           "NSHealthShareUsageDescription": "Alchemize reads your Apple Health data (workouts, active energy, exercise minutes, nutrition) to keep your fitness and nutrition stats in sync.",
           "NSHealthUpdateUsageDescription": "Alchemize saves your completed workouts, active calories and nutrition to Apple Health so both stay in sync."
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker",
+      "expo-image",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000101",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 100,
+          "resizeMode": "contain"
+        }
+      ],
+      "expo-audio",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true

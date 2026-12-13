@@ -61,12 +61,12 @@ function getMonthMeta(date: Date) {
 function GlassSurface({ children, style, intensity = 28 }: GlassSurfaceProps) {
   return (
     <View style={[styles.glassSurface, style]}>
-      <BlurView intensity={intensity} tint="dark" style={StyleSheet.absoluteFillObject} />
+      <BlurView intensity={intensity} tint="dark" style={StyleSheet.absoluteFill} />
       <LinearGradient
         colors={['rgba(255,255,255,0.08)', 'rgba(134,69,255,0.05)', 'rgba(8,5,18,0.2)']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       />
       {children}
     </View>
@@ -364,7 +364,7 @@ export default function GratitudeJournalScreen() {
         colors={['#040108', '#0F0416', '#180827', '#14061F', '#060109']}
         start={{ x: 0.1, y: 0 }}
         end={{ x: 0.9, y: 1 }}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       />
       <View style={[styles.ambientOrb, styles.ambientOrbTop]} />
       <View style={[styles.ambientOrb, styles.ambientOrbMiddle]} />
@@ -887,7 +887,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(68, 42, 113, 0.98)',
   },
   dayTileGlow: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(244, 201, 93, 0.12)',
   },
   dayText: {

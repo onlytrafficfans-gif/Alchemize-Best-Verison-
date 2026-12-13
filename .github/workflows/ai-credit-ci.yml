@@ -39,6 +39,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci --legacy-peer-deps --ignore-scripts
+      - run: npm audit --audit-level=low
       - run: npx tsc --noEmit
       - run: npm run test:regression
       - run: npx expo lint
